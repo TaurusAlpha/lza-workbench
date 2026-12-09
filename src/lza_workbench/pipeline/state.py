@@ -78,6 +78,8 @@ class PipelineTrackState(BaseModel):
                 pipeline_name=self.last_operation.pipeline_name,
                 execution_id=self.last_operation.execution_id,
                 status=None,
+                last_attempt_at=self.observation.last_attempt_at if self.observation else None,
+                last_attempt_error=self.observation.last_attempt_error if self.observation else None,
             )
         return self.observation
 
