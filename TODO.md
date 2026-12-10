@@ -44,6 +44,10 @@ are identified explicitly in their reference sections.
 - `lza status installer`
 - `lza status config`
 
+### Registry
+
+- `lza registry publish`
+
 ## Command Reference and Feature Work
 
 Keep every inventory command in this section with a short description, even when it has no open
@@ -245,6 +249,10 @@ Future work:
   Control Tower context. Decide what information is useful and where it belongs relative to the
   Overview before implementation.
 
+### `lza registry publish`
+
+Publish a verified status snapshot for the current workspace. Use `--dry-run` to print JSON.
+
 ## Central Customer and Installation Registry
 
 Planned work:
@@ -263,14 +271,15 @@ Planned work:
   local workspace to an installation. Keep tokens and secrets out of `lza-workspace.yaml`.
 - [x] Load the registry administrator API token from the environment or a local credential file
   outside the workspace and repository. Never persist the token in workspace files.
-- [ ] Verify the local AWS context before collecting a snapshot. Require the STS account to match
+- [x] Verify the local AWS context before collecting a snapshot. Require the STS account to match
   the expected management account and the resolved region to match the expected home region.
   Fail with an actionable error if either value differs or cannot be verified.
-  Call `workspace.target_verification.verify_customer_aws_context` before collecting status for
-  publication when the agent interface is added.
-- [ ] Add `interfaces.agent` and a `lza` command that calls the existing read-only status workflow
+- [x] Add `interfaces.agent` and a `lza registry publish` command that calls the existing read-only status workflow
   with an explicit `CustomerEnvironmentTarget` and `AwsExecutionContext`. Publish the snapshot
-  over outbound HTTPS.
+  over outbound HTTPS using a bearer token and JSON at
+  `POST /api/v1/installations/{installation_id}/snapshots`. Treat 2xx as accepted, 401/403 as
+  access denied, 404 as unregistered, 409/422 as rejected with service detail, and 5xx or
+  transport failures as unavailable. Rerun manually after resolving the error.
 - [ ] Scaffold the FastAPI service in `registry/` and run it locally with PostgreSQL using Docker
   Compose. Store customers, installations, and snapshots.
 - [ ] Accept snapshots for registered installations and store the latest verified snapshot for

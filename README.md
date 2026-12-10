@@ -128,6 +128,7 @@ The table lists the flags most useful to remember, not every available option. R
 | `lza init <customer-name>` | Create a new workspace and Workbench metadata. | `--workspace-dir`, `--aws-profile`, `--aws-role-arn`, `--aws-region`, `--lza-version`, `--dry-run`, `--force`, `--skip-aws-check` |
 | `lza import [workspace-dir]` | Adopt an existing LZA configuration and create or repair Workbench metadata. | `--lza-config-dir`, `--customer-name`, `--aws-profile`, `--aws-region`, `--lza-version`, `--installer-stack-name`, `--dry-run`, `--force`, `--repair` |
 | `lza ui` | Start the local Web interface. | `--workspace-dir`, `--host`, `--port`, `--no-browser` |
+| `lza registry publish` | Publish a verified workspace status snapshot. | `--dry-run` |
 | `lza status` | Show the overall workspace and deployment status. | — |
 | `lza status installer` | Show detailed installer status. Alias: `lza installer status`. | — |
 | `lza status config` | Show local/remote configuration and pipeline status. Alias: `lza config status`. | — |
@@ -184,6 +185,22 @@ credential source with `aws.role_arn`.
 
 The optional `aws.account_id` acts as a safety guard: AWS-mutating operations stop when STS resolves
 a different account.
+
+## Publishing to the Registry
+
+Register the customer and installation in the registry, then add their IDs and the registry URL
+to `lza-workspace.yaml`.
+
+```yaml
+registry:
+  url: https://registry.example.com
+  customer_id: example-customer
+  installation_id: example-installation
+```
+
+Set `aws.account_id` and `aws.region` to the installation's management account and home region.
+Run `lza registry publish --dry-run` from the workspace to verify the AWS context and print the
+JSON snapshot. Run `lza registry publish` with the registry credential to send it.
 
 ## Registry Credentials
 

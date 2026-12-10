@@ -6,9 +6,10 @@ LZA Workbench is a local, workspace-based application for AWS Landing Zone Accel
 
 It assists with creating and managing customer-specific LZA workspaces and automates common LZA configuration, deployment, validation, and troubleshooting workflows.
 
-The current implementation provides both a CLI and a local Web GUI. The Web GUI is becoming the
-primary interactive interface, while the CLI remains supported for automation, debugging, SSH,
-and advanced use.
+LZA Workbench provides a CLI, a local Web GUI, and a local agent interface. The Web GUI is becoming
+the primary interactive interface, while the CLI remains supported for automation, debugging, SSH,
+and advanced use. The agent publishes deployment observations to a separate company service over
+outbound HTTPS. AWS operations and AWS credential resolution remain local to Workbench.
 
 The project is initially a personal engineering productivity tool, but its structure should remain suitable for wider use.
 
@@ -38,7 +39,10 @@ Out of scope:
 
 The application is workspace-based.
 
-Each customer has an independent local workspace outside this repository.
+Each local workspace is an independent execution context outside this repository. Multiple local
+workspaces may refer to the same LZA installation. The central registry owns customer and
+installation identity. A fresh install after an uninstall creates a new installation record under
+the same customer.
 
 Example:
 
@@ -69,7 +73,11 @@ It remains a single human-readable document (`WorkspaceConfig`) with separated l
 ### Runtime State
 
 `.lza/state.json` stores local operational information discovered or produced during command execution.
-Its `workspace`, `installer`, `configuration`, `pipelines`, and `uninstall` sections are feature-owned
+The central service stores customer and installation metadata and published AWS observations.
+`lza-workspace.yaml` remains the declarative source of truth for the local workspace, and customer-owned
+configuration stays in the customer's repository or bucket.
+
+The local state document's `workspace`, `installer`, `configuration`, `pipelines`, and `uninstall` sections are feature-owned
 models that distinguish between:
 
 - Local workspace and template initialization metadata (`WorkspaceMetadataState`, `InstallerTemplateState`, `ConfigurationTemplateState`).
@@ -115,6 +123,9 @@ boundaries:
   rendering, and translation of application errors into process results.
 - `interfaces.web` owns HTTP routing, request/response translation, browser-facing presentation,
   and session concerns. It must not own LZA business policy.
+- `interfaces.agent` owns snapshot publication and communication with the central service. It calls
+  the same feature-owned observation actions as CLI and Web, publishes an explicit projection, and
+  keeps local execution details on the engineer's machine.
 - `workspace` is the local workspace document and lifecycle boundary. It owns workspace schema
   composition, local paths, structural readiness assessment, and persistence of `lza-workspace.yaml`
   and `.lza/state.json`. `WorkspaceContext` represents a local workspace on disk rather than a
@@ -127,7 +138,7 @@ boundaries:
   `workspace`; `workspace` persists the resulting validated state document when operating against a
   local workspace.
 - `status` owns cross-feature observation composition, operational health derivation, and unified
-  typed summaries shared by CLI and Web interfaces. AWS collection outcomes (`OBSERVED`, `ABSENT`,
+  typed summaries shared by CLI, Web, and agent interfaces. AWS collection outcomes (`OBSERVED`, `ABSENT`,
   `ACCESS_DENIED`, `AUTH_UNAVAILABLE`, `COLLECTION_FAILED`, `NOT_COLLECTED`) and observation timestamps
   are kept separate from operational health and persistence.
 - `infrastructure.aws` and `infrastructure.github` contain thin external-service adapters that
@@ -262,7 +273,7 @@ Natural areas of future development include:
 - configuration generators;
 - security and policy pack integration;
 - optional LZA-focused MCP/AI assistance;
-- authenticated server-side and multi-user operation.
+- authenticated multi-user access to the central registry.
 
 Product directions belong in `ROADMAP.md`; concrete implementation work belongs in `TODO.md`.
 

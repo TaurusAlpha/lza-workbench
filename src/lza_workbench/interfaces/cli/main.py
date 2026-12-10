@@ -9,8 +9,13 @@ import sys
 from pathlib import Path
 
 import typer
+from rich.markup import escape
 
 from lza_workbench.errors import LzaError
+from lza_workbench.interfaces.agent.publication import (
+    RegistrySnapshotRejected,
+    publish_workspace_snapshot,
+)
 from lza_workbench.interfaces.cli import params
 from lza_workbench.interfaces.cli.configuration import (
     config_deploy_command as run_cli_deploy_config,
@@ -200,6 +205,18 @@ app.add_typer(config_app, name="config")
 app.add_typer(installer_app, name="installer")
 app.add_typer(pipeline_app, name="pipeline")
 app.add_typer(status_app, name="status")
+registry_app = typer.Typer(help="Publish status to the customer registry.", no_args_is_help=True)
+app.add_typer(registry_app, name="registry")
+
+
+@registry_app.command("publish")
+def registry_publish_command(dry_run: params.DryRun = False) -> None:
+    """Publish a status snapshot for the current workspace."""
+    try:
+        snapshot_json = publish_workspace_snapshot(dry_run=dry_run)
+    except RegistrySnapshotRejected as exc:
+        raise RegistrySnapshotRejected(escape(str(exc))) from None
+    typer.echo(snapshot_json if snapshot_json is not None else "Registry accepted the status snapshot.")
 
 
 def _is_interactive() -> bool:

@@ -93,6 +93,8 @@ src/lza_workbench/                                            # LZA Workbench pa
 │   ├── status.py                                             # Installer stack status query, calculations, and reporting.
 │   └── sync.py                                               # Synchronization helpers for reconciling workspace metadata with live AWS installer resources.
 ├── interfaces/                                               # User and machine interfaces for LZA Workbench.
+│   ├── agent/                                                # Local agent interface for publishing Workbench observations.
+│   │   └── publication.py                                    # Collect and publish a registry snapshot from a verified local AWS context.
 │   ├── cli/                                                  # LZA Workbench Command Line Interface.
 │   │   ├── __main__.py                                       # Module entry point for lza_workbench.interfaces.cli.
 │   │   ├── configuration.py                                  # CLI commands and presentation for configuration lifecycle.

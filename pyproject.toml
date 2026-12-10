@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lza-workbench"
-version = "0.40.6"
+version = "0.41.0"
 
 description = "Toolkit for initializing and managing AWS Landing Zone Accelerator workspaces"
 readme = "README.md"
@@ -12,6 +12,7 @@ requires-python = ">=3.13"
 dependencies = [
   "boto3>=1.40.0",
   "fastapi>=0.115.0",
+  "httpx2>=0.1.0",
   "pydantic>=2.11.0",
   "rich>=14.0.0",
   "ruamel.yaml>=0.18.0",
@@ -25,7 +26,6 @@ lza-workbench = "lza_workbench.interfaces.cli.main:main"
 
 [dependency-groups]
 dev = [
-  "httpx2>=0.1.0",
   "pytest>=8.4.0",
   "ruff>=0.12.0",
   "complexipy>=8.0.1",
@@ -57,12 +57,13 @@ root_packages = ["lza_workbench"]
 name = "Layered architecture"
 type = "layers"
 layers = [
-  "lza_workbench.interfaces.cli | lza_workbench.interfaces.web",
+  "lza_workbench.interfaces.cli | lza_workbench.interfaces.web | lza_workbench.interfaces.agent",
   "lza_workbench.status",
   "lza_workbench.workspace : lza_workbench.configuration : lza_workbench.installer : lza_workbench.pipeline",
   "lza_workbench.infrastructure.aws | lza_workbench.infrastructure.github",
 ]
 ignore_imports = [
+  "lza_workbench.interfaces.cli.main -> lza_workbench.interfaces.agent.publication",
   "lza_workbench.interfaces.cli.main -> lza_workbench.interfaces.web.main",
 ]
 

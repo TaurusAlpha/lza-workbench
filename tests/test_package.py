@@ -60,7 +60,7 @@ def test_domain_and_infrastructure_modules_do_not_import_cli_presentation_framew
 
 def test_lower_layers_do_not_import_higher_layers() -> None:
     """Enforce strict dependency layering: interfaces -> feature applications -> domain -> infrastructure."""
-    domain_and_infra_dirs = ("infrastructure", "configuration", "installer", "workspace", "pipeline")
+    domain_and_infra_dirs = ("infrastructure", "configuration", "installer", "workspace", "pipeline", "status")
     forbidden_for_domain = {"lza_workbench.interfaces"}
 
     violations: list[tuple[str, int, str]] = []
@@ -134,3 +134,19 @@ def test_no_direct_boto3_session_or_client_outside_factory() -> None:
     assert not forbidden_calls, (
         f"Direct boto3 session/client calls outside session.py: {forbidden_calls}"
     )
+
+
+
+def test_agent_does_not_import_other_interfaces_or_presentation_frameworks() -> None:
+    forbidden = ("lza_workbench.interfaces.cli", "lza_workbench.interfaces.web", "typer", "rich", "fastapi")
+    for path in (SOURCE_ROOT / "interfaces" / "agent").rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""]
+                names.extend(f"{node.module}.{alias.name}" for alias in node.names)
+            else:
+                continue
+            assert not any(name == package or name.startswith(f"{package}.") for name in names for package in forbidden)
