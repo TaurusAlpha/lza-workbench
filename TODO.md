@@ -187,6 +187,11 @@ Implementation notes:
 - AWS retains some data-bearing resources to avoid accidental data loss, so preservation and cleanup choices must be explicit.
 - Reference: <https://docs.aws.amazon.com/solutions/latest/landing-zone-accelerator-on-aws/uninstall-the-solution.html>.
 
+Planned work:
+
+- [ ] Enforce expected-account verification in the CLI and Web entry points before uninstall planning
+  and execution. A live AWS identity must match the expected management account from the workspace.
+
 ### `lza config push` and `lza config upload`
 
 Synchronize the local customer `aws-accelerator-config` to the configured remote configuration source without starting the LZA pipeline.
@@ -239,6 +244,41 @@ Future work:
 - [ ] Define a non-duplicative Environment Context view or section for AWS Organization and
   Control Tower context. Decide what information is useful and where it belongs relative to the
   Overview before implementation.
+
+## Central Customer and Installation Registry
+
+Planned work:
+
+- [x] Define the versioned publication snapshot schema in `lza_workbench.status.publication`.
+  Keep the schema independent of interface, AWS, and workspace runtime types so the agent and
+  `registry/` can use it for validation. Define an allowlisted projection of
+  `CustomerEnvironmentTarget` and the typed status summaries with customer ID, installation ID,
+  management account, home region, installer stack name, ID, and status, separate configured and
+  deployed LZA versions, normalized configuration repository metadata, latest pipeline result,
+  and per-resource observation outcomes and timestamps. Exclude AWS profiles, local paths,
+  caller identity, embedded credentials, and raw errors.
+- [x] Normalize configuration repository metadata for publication. Strip embedded credentials
+  from remote locators and omit local paths.
+- [ ] Extend `WorkspaceConfig` with the registry installation ID and registry URL to link a local
+  workspace to an installation. Keep tokens and secrets out of `lza-workspace.yaml`.
+- [ ] Authenticate the agent to the registry with a single administrator API token supplied from
+  the environment or a local credential file outside the workspace. Never persist the token in
+  workspace files.
+- [ ] Verify the local AWS context before collecting a snapshot. Require the STS account to match
+  the expected management account and the resolved region to match the expected home region.
+  Fail with an actionable error if either value differs or cannot be verified.
+- [ ] Add `interfaces.agent` and a `lza` command that calls the existing read-only status workflow
+  with an explicit `CustomerEnvironmentTarget` and `AwsExecutionContext`. Publish the snapshot
+  over outbound HTTPS.
+- [ ] Scaffold the FastAPI service in `registry/` and run it locally with PostgreSQL using Docker
+  Compose. Store customers, installations, and snapshots.
+- [ ] Accept snapshots for registered installations and store the latest verified snapshot for
+  each installation. On a denied or failed refresh, keep the last known snapshot, show its age,
+  and mark it stale.
+- [ ] Let the administrator register customers and installations. Support pre-enrollment of
+  existing installations before their first snapshot is published.
+- [ ] Build the customer list page with React, TypeScript, and Vite. Show each installation's status,
+  configured and deployed LZA versions, last pipeline result, and observation time.
 
 ## Workspace Configuration
 

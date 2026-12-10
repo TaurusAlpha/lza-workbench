@@ -17,6 +17,27 @@ Introduce role-based permissions incrementally for capabilities such as read-onl
 administration, and deployment. Authentication, authorization, deployment topology, and security
 boundaries require separate design before becoming implementation work.
 
+## Central Customer and Installation Registry
+
+Add a central company registry for customers and LZA installations as a separate component in the
+top-level `registry/` directory. Use FastAPI and PostgreSQL and run the service locally with Docker
+Compose. Run the service independently of `lza`.
+
+Keep all AWS operations and credentials on the engineer's machine. Workbench uses the engineer's
+local AWS profile and publishes snapshots over outbound HTTPS. The service stores only metadata
+and status snapshots. Customer configuration stays in the customer's repository or bucket.
+
+Close the installation record after an uninstall and preserve its history. A fresh install creates
+a new installation record under the same customer.
+
+Start with a single administrator. Defer SSO, roles, per-customer access, central job dispatch,
+local acceptance of jobs, and cross-engineer locking. These require separate design before becoming
+implementation work.
+
+1. Publish verified status snapshots and show a read-only customer list.
+2. Compare snapshots and report differences as observed changes with an unknown actor.
+3. Report outcomes from standalone CLI and Web operations.
+
 ## Configuration Authoring
 
 Support both manual editing and optional Web-assisted creation and modification of LZA

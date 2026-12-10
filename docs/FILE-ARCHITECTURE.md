@@ -132,6 +132,7 @@ src/lza_workbench/                                            # LZA Workbench pa
 ├── status/                                                   # Status and operational observation package.
 │   ├── health.py                                             # Operational health calculation and aggregation for root and detailed status.
 │   ├── observer.py                                           # Workflow for gathering root workspace status data.
+│   ├── publication.py                                        # Project Workbench status into a versioned snapshot for registry publication.
 │   └── summary.py                                            # Summary presentation models for root status reporting.
 ├── workspace/                                                # Stable public API for loading and persisting LZA workspaces.
 │   ├── layout/                                               # Workspace filesystem layout and scaffolding.
