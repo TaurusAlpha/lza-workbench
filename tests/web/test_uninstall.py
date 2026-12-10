@@ -6,9 +6,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 import lza_workbench.interfaces.web.uninstall as web_uninstall
+from lza_workbench.infrastructure.aws.session import AwsClientFactory
 from lza_workbench.interfaces.web.app import create_app
 from lza_workbench.workspace.schema import AwsConfig, CustomerConfig, WorkspaceConfig
 from lza_workbench.workspace.uninstall.models import (
@@ -89,14 +91,11 @@ def test_uninstall_plan_endpoint_success() -> None:
         patch(
             "lza_workbench.interfaces.web.uninstall.load_workspace_context", return_value=mock_ctx
         ),
-        patch(
-            "lza_workbench.interfaces.web.uninstall.resolve_aws_execution_context"
-        ) as mock_resolve,
+        patch.object(AwsClientFactory, "validate_identity", return_value={"account": "111111111111"}),
         patch(
             "lza_workbench.interfaces.web.uninstall.build_uninstall_plan", return_value=sample_plan
         ) as mock_build,
     ):
-        mock_resolve.return_value = MagicMock()
         response = TestClient(app).post(
             "/api/uninstall/plan",
             json={
@@ -129,6 +128,28 @@ def test_uninstall_plan_endpoint_success() -> None:
     options_arg = mock_build.call_args[1]["options"]
     assert options_arg.dry_run is True
     assert options_arg.skip_installer is True
+
+
+@pytest.mark.parametrize("operation", ["plan", "apply"])
+def test_uninstall_endpoint_rejects_wrong_management_account(operation: str) -> None:
+    app = create_app(workspace_dir=Path("/workspaces/acme"))
+    payload = {"customer_slug_confirmation": "acme"} if operation == "apply" else {}
+
+    with (
+        patch.object(web_uninstall, "load_workspace_context", return_value=_mock_workspace_context()),
+        patch.object(AwsClientFactory, "validate_identity", return_value={"account": "222222222222"}),
+        patch.object(web_uninstall, "build_uninstall_plan") as build_plan,
+        patch.object(web_uninstall, "execute_uninstall") as execute,
+    ):
+        response = TestClient(app).post(f"/api/uninstall/{operation}", json=payload)
+
+    assert response.status_code == 422
+    message = response.json()["error"]["message"]
+    assert "Expected account 111111111111, STS account 222222222222" in message
+    assert "aws.profile" in message
+    build_plan.assert_not_called()
+    execute.assert_not_called()
+    assert not web_uninstall._is_uninstall_running
 
 
 def test_uninstall_apply_endpoint_slug_mismatch() -> None:
@@ -179,16 +200,13 @@ def test_uninstall_apply_endpoint_success() -> None:
             patch(
                 "lza_workbench.interfaces.web.uninstall.load_workspace_context", return_value=mock_ctx
             ),
-            patch(
-                "lza_workbench.interfaces.web.uninstall.resolve_aws_execution_context"
-            ) as mock_resolve,
+            patch.object(AwsClientFactory, "validate_identity", return_value={"account": "111111111111"}),
             patch(
                 "lza_workbench.interfaces.web.uninstall.build_uninstall_plan", return_value=sample_plan
             ),
             patch("lza_workbench.interfaces.web.uninstall.execute_uninstall"),
             patch("threading.Thread") as mock_thread_cls,
         ):
-            mock_resolve.return_value = MagicMock()
             mock_thread = MagicMock()
             mock_thread_cls.return_value = mock_thread
 

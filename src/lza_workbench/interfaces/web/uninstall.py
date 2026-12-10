@@ -9,14 +9,16 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from lza_workbench.errors import LzaError
-from lza_workbench.infrastructure.aws.session import resolve_aws_execution_context
 from lza_workbench.interfaces.web.context import ActiveWorkspaceContext
 from lza_workbench.workspace.context import WorkspaceCapability, load_workspace_context
 from lza_workbench.workspace.uninstall.executor import (
     execute_uninstall,
     load_or_init_progress,
 )
-from lza_workbench.workspace.uninstall.inventory import build_uninstall_plan
+from lza_workbench.workspace.uninstall.inventory import (
+    build_uninstall_plan,
+    resolve_uninstall_execution_context,
+)
 from lza_workbench.workspace.uninstall.models import (
     UninstallOptions,
     UninstallPlan,
@@ -138,15 +140,7 @@ def create_uninstall_router(workspace_dir: ActiveWorkspaceContext) -> APIRouter:
             include_state=False,
         )
 
-        execution_context = resolve_aws_execution_context(
-            profile=context.config.aws.profile,
-            region=context.config.aws.region,
-            role_arn=context.config.aws.role_arn,
-            expected_account_id=context.config.aws.account_id,
-            prime_credentials=context.config.aws.prime_credentials,
-            validate_identity=True,
-            require_identity=True,
-        )
+        execution_context = resolve_uninstall_execution_context(context.config.aws)
 
         options = UninstallOptions(
             dry_run=True,
@@ -190,21 +184,6 @@ def create_uninstall_router(workspace_dir: ActiveWorkspaceContext) -> APIRouter:
                 f"Confirmation slug mismatch: Expected '{expected_slug}', got '{provided_slug}'."
             )
 
-        with _active_uninstall_lock:
-            if _is_uninstall_running:
-                raise LzaError("An uninstallation execution is already currently running.")
-            _is_uninstall_running = True
-
-        execution_context = resolve_aws_execution_context(
-            profile=context.config.aws.profile,
-            region=context.config.aws.region,
-            role_arn=context.config.aws.role_arn,
-            expected_account_id=context.config.aws.account_id,
-            prime_credentials=context.config.aws.prime_credentials,
-            validate_identity=True,
-            require_identity=True,
-        )
-
         options = UninstallOptions(
             dry_run=False,
             force=True,
@@ -221,17 +200,10 @@ def create_uninstall_router(workspace_dir: ActiveWorkspaceContext) -> APIRouter:
 
         target = UninstallTarget.from_workspace(context)
 
-        # Build plan
-        plan = build_uninstall_plan(
-            target=target,
-            execution_context=execution_context,
-            options=options,
-        )
-
-        # Filter S3 buckets if specific selection provided
-        if payload.delete_s3_buckets and payload.selected_bucket_names is not None:
-            selected_set = set(payload.selected_bucket_names)
-            plan.s3_buckets = [b for b in plan.s3_buckets if b.bucket_name in selected_set]
+        with _active_uninstall_lock:
+            if _is_uninstall_running:
+                raise LzaError("An uninstallation execution is already currently running.")
+            _is_uninstall_running = True
 
         def _run_worker():
             global _is_uninstall_running
@@ -247,8 +219,24 @@ def create_uninstall_router(workspace_dir: ActiveWorkspaceContext) -> APIRouter:
                 with _active_uninstall_lock:
                     _is_uninstall_running = False
 
-        thread = threading.Thread(target=_run_worker, daemon=True)
-        thread.start()
+        try:
+            execution_context = resolve_uninstall_execution_context(context.config.aws)
+            plan = build_uninstall_plan(
+                target=target,
+                execution_context=execution_context,
+                options=options,
+            )
+
+            if payload.delete_s3_buckets and payload.selected_bucket_names is not None:
+                selected_set = set(payload.selected_bucket_names)
+                plan.s3_buckets = [b for b in plan.s3_buckets if b.bucket_name in selected_set]
+
+            thread = threading.Thread(target=_run_worker, daemon=True)
+            thread.start()
+        except Exception:
+            with _active_uninstall_lock:
+                _is_uninstall_running = False
+            raise
 
         return {
             "success": True,

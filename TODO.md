@@ -189,7 +189,7 @@ Implementation notes:
 
 Planned work:
 
-- [ ] Enforce expected-account verification in the CLI and Web entry points before uninstall planning
+- [x] Enforce expected-account verification in the CLI and Web entry points before uninstall planning
   and execution. A live AWS identity must match the expected management account from the workspace.
 
 ### `lza config push` and `lza config upload`
@@ -267,6 +267,8 @@ Planned work:
 - [ ] Verify the local AWS context before collecting a snapshot. Require the STS account to match
   the expected management account and the resolved region to match the expected home region.
   Fail with an actionable error if either value differs or cannot be verified.
+  Call `workspace.target_verification.verify_customer_aws_context` before collecting status for
+  publication when the agent interface is added.
 - [ ] Add `interfaces.agent` and a `lza` command that calls the existing read-only status workflow
   with an explicit `CustomerEnvironmentTarget` and `AwsExecutionContext`. Publish the snapshot
   over outbound HTTPS.

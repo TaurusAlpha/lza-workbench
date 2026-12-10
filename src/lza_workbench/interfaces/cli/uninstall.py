@@ -13,10 +13,7 @@ from rich.prompt import Confirm
 from rich.table import Table
 
 from lza_workbench.errors import LzaError
-from lza_workbench.infrastructure.aws.session import (
-    AwsExecutionContext,
-    resolve_aws_execution_context,
-)
+from lza_workbench.infrastructure.aws.session import AwsExecutionContext
 from lza_workbench.interfaces.cli import params
 from lza_workbench.interfaces.cli.output import (
     console,
@@ -33,7 +30,10 @@ from lza_workbench.workspace.context import (
     load_workspace_context,
 )
 from lza_workbench.workspace.uninstall.executor import execute_uninstall
-from lza_workbench.workspace.uninstall.inventory import build_uninstall_plan
+from lza_workbench.workspace.uninstall.inventory import (
+    build_uninstall_plan,
+    resolve_uninstall_execution_context,
+)
 from lza_workbench.workspace.uninstall.models import (
     UninstallOptions,
     UninstallPlan,
@@ -253,15 +253,7 @@ def uninstall_command(
         include_state=False,
     )
 
-    execution_context = resolve_aws_execution_context(
-        profile=context.config.aws.profile,
-        region=context.config.aws.region,
-        role_arn=context.config.aws.role_arn,
-        expected_account_id=context.config.aws.account_id,
-        prime_credentials=context.config.aws.prime_credentials,
-        validate_identity=True,
-        require_identity=True,
-    )
+    execution_context = resolve_uninstall_execution_context(context.config.aws)
 
     render_workspace_header(
         "LZA Solution Uninstallation",

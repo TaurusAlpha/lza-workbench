@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ruamel.yaml import YAML
 
@@ -16,7 +17,11 @@ from lza_workbench.infrastructure.aws.cloudformation import (
 )
 from lza_workbench.infrastructure.aws.organizations import list_organization_accounts
 from lza_workbench.infrastructure.aws.s3 import list_buckets_by_prefix
-from lza_workbench.infrastructure.aws.session import AwsExecutionContext
+from lza_workbench.infrastructure.aws.session import (
+    AwsExecutionContext,
+    resolve_aws_execution_context,
+)
+from lza_workbench.workspace.target_verification import verify_management_account
 from lza_workbench.workspace.uninstall.models import (
     UninstallAccountTarget,
     UninstallOptions,
@@ -26,6 +31,23 @@ from lza_workbench.workspace.uninstall.models import (
     UninstallStack,
     UninstallTarget,
 )
+
+if TYPE_CHECKING:
+    from lza_workbench.workspace.schema import AwsConfig
+
+
+def resolve_uninstall_execution_context(aws_config: AwsConfig) -> AwsExecutionContext:
+    execution_context = resolve_aws_execution_context(
+        profile=aws_config.profile,
+        region=aws_config.region,
+        role_arn=aws_config.role_arn,
+        prime_credentials=aws_config.prime_credentials,
+    )
+    verify_management_account(
+        expected_account_id=aws_config.account_id,
+        aws_context=execution_context,
+    )
+    return execution_context
 
 
 def resolve_target_regions(
@@ -405,5 +427,6 @@ __all__ = [
     "build_uninstall_plan",
     "resolve_target_accounts",
     "resolve_target_regions",
+    "resolve_uninstall_execution_context",
     "sort_stacks_in_reverse_deployment_order",
 ]
