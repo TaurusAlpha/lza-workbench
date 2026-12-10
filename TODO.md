@@ -259,11 +259,10 @@ Planned work:
   caller identity, embedded credentials, and raw errors.
 - [x] Normalize configuration repository metadata for publication. Strip embedded credentials
   from remote locators and omit local paths.
-- [ ] Extend `WorkspaceConfig` with the registry installation ID and registry URL to link a local
-  workspace to an installation. Keep tokens and secrets out of `lza-workspace.yaml`.
-- [ ] Authenticate the agent to the registry with a single administrator API token supplied from
-  the environment or a local credential file outside the workspace. Never persist the token in
-  workspace files.
+- [x] Extend `WorkspaceConfig` with the registry URL, customer ID, and installation ID to link a
+  local workspace to an installation. Keep tokens and secrets out of `lza-workspace.yaml`.
+- [x] Load the registry administrator API token from the environment or a local credential file
+  outside the workspace and repository. Never persist the token in workspace files.
 - [ ] Verify the local AWS context before collecting a snapshot. Require the STS account to match
   the expected management account and the resolved region to match the expected home region.
   Fail with an actionable error if either value differs or cannot be verified.

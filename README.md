@@ -185,6 +185,13 @@ credential source with `aws.role_arn`.
 The optional `aws.account_id` acts as a safety guard: AWS-mutating operations stop when STS resolves
 a different account.
 
+## Registry Credentials
+
+Keep the registry administrator token in `LZA_REGISTRY_TOKEN` or in the per-user UTF-8 file
+`~/.config/lza-workbench/registry-token` outside the workspace and repository. The environment
+variable takes precedence when non-empty. Store only the token in the file and use mode `0600`.
+Workbench refuses files with group or other permissions and refuses symbolic links to token files.
+
 ## Uninstallation Safety
 
 Always run an uninstallation preview first:

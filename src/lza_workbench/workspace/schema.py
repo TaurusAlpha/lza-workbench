@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator
 
 from lza_workbench.configuration.schema import (
     ConfigurationConfig,
@@ -85,10 +86,31 @@ class CliConfig(WorkspaceModel):
     dry_run: bool = False
 
 
+_RegistryIdentifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+
+
+class RegistryLink(WorkspaceModel):
+    url: AnyHttpUrl
+    customer_id: _RegistryIdentifier
+    installation_id: _RegistryIdentifier
+
+    @field_validator("url")
+    @classmethod
+    def _validate_registry_url(cls, url: AnyHttpUrl) -> AnyHttpUrl:
+        if url.username or url.password or url.query is not None or url.fragment is not None:
+            raise ValueError("Registry URL must omit user information, query parameters, and fragments.")
+        if url.scheme != "https" and url.host not in {"localhost", "127.0.0.1", "[::1]"}:
+            raise ValueError("Registry URL must use HTTPS except on localhost.")
+        return url
+
+
 class WorkspaceConfig(WorkspaceModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     schema_version: int = 2
     customer: CustomerConfig
     aws: AwsConfig = Field(default_factory=AwsConfig)
+    registry: RegistryLink | None = None
     assets_bucket: str | None = None
     lza: LzaConfig = Field(default_factory=LzaConfig)
     installer: LzaInstaller = Field(default_factory=LzaInstaller)

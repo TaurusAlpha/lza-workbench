@@ -151,6 +151,7 @@ src/lza_workbench/                                            # LZA Workbench pa
 │   ├── initialize.py                                         # Workspace initialization workflow ('lza init').
 │   ├── paths.py                                              # Pure workspace naming and path-discovery helpers.
 │   ├── persistence.py                                        # Workspace persistence: YAML configuration and atomic JSON state loading/saving.
+│   ├── registry_credentials.py                               # Load the local registry administrator credential outside workspace storage.
 │   ├── schema.py                                             # Top-level workspace schema models for LZA Workbench.
 │   └── target_verification.py                                # Verify an AWS execution context against the configured customer target.
 └── errors.py                                                 # Common exception types for LZA Workbench.
