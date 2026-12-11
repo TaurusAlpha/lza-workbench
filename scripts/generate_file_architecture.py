@@ -7,6 +7,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = PROJECT_ROOT / "src" / "lza_workbench"
+REGISTRY_ROOT = PROJECT_ROOT / "registry" / "src" / "lza_registry"
 DOCUMENT_PATH = PROJECT_ROOT / "docs" / "FILE-ARCHITECTURE.md"
 BEGIN_MARKER = "<!-- BEGIN GENERATED APPLICATION TREE -->"
 END_MARKER = "<!-- END GENERATED APPLICATION TREE -->"
@@ -79,8 +80,11 @@ def render_children(path: Path, prefix: str = "") -> list[str]:
 
 def generated_block() -> str:
     """Build the marked Markdown block replaced on every generation."""
-    root_line = format_entry("src/lza_workbench/", directory_purpose(SOURCE_ROOT))
-    tree = "\n".join([root_line, *render_children(SOURCE_ROOT)])
+    trees = []
+    for root in (SOURCE_ROOT, REGISTRY_ROOT):
+        root_line = format_entry(f"{root.relative_to(PROJECT_ROOT)}/", directory_purpose(root))
+        trees.append("\n".join([root_line, *render_children(root)]))
+    tree = "\n\n".join(trees)
     return f"{BEGIN_MARKER}\n```text\n{tree}\n```\n{END_MARKER}"
 
 

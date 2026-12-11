@@ -1,0 +1,86 @@
+# LZA Registry
+
+The registry is a standalone FastAPI service for registering LZA customers and installations.
+Open [http://127.0.0.1:8081](http://127.0.0.1:8081) to use the interactive API documentation.
+Select **Authorize** and paste the value of `REGISTRY_ADMIN_TOKEN` to make registry requests.
+
+## Start locally
+
+From the repository root, run `make up`. The build generates a private `registry/.env` with
+random local credentials if the file is missing. Use `make down` to stop the stack and retain
+its data.
+
+To run Compose directly from this directory, copy `.env.example` to `.env` if needed and fill in
+`POSTGRES_PASSWORD` and `REGISTRY_ADMIN_TOKEN`. Run `openssl rand -hex 24` separately for each
+value. Keep `.env` private and outside version control.
+
+```sh
+docker compose up --build --wait
+curl --fail http://127.0.0.1:8081/healthz
+```
+
+Compose waits for PostgreSQL, then applies the Alembic migrations before starting the API.
+PostgreSQL data persists in a named volume. The API and PostgreSQL are published on loopback
+ports 8081 and 5433 by default. Set `REGISTRY_PORT` or `POSTGRES_PORT` to change the host ports.
+The service uses `DATABASE_URL`, which Compose defaults to its local PostgreSQL instance.
+Use a `postgresql+psycopg://` URL and percent-encode reserved characters in the password.
+
+All `/api/v1` routes require the administrator bearer token. The service refuses to start
+if `REGISTRY_ADMIN_TOKEN` is missing or shorter than 24 characters.
+
+To run the API directly with uv, supply `REGISTRY_ADMIN_TOKEN` and a host-reachable
+`DATABASE_URL` in the environment, then run from this directory:
+
+```sh
+uv sync --locked
+uv run alembic upgrade head
+uv run uvicorn lza_registry.main:app --host 127.0.0.1 --port 8081
+```
+
+## Register a customer and installation
+
+Load your local `.env` in the current shell with `. ./.env`, then run:
+
+```sh
+curl --fail-with-body http://127.0.0.1:8081/api/v1/customers \
+  -H "Authorization: Bearer $REGISTRY_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"id":"comm-it-test","display_name":"Comm-IT Test"}'
+
+curl --fail-with-body http://127.0.0.1:8081/api/v1/customers/comm-it-test/installations \
+  -H "Authorization: Bearer $REGISTRY_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "id": "one",
+    "expected_management_account_id": "123456789012",
+    "expected_home_region": "eu-west-1",
+    "expected_installer_stack_name": "AWSAccelerator-InstallerStack"
+  }'
+```
+
+Use the registered IDs in `lza-workspace.yaml`:
+
+```yaml
+registry:
+  url: http://127.0.0.1:8081
+  customer_id: comm-it-test
+  installation_id: one
+```
+
+Closing an installation preserves its record and original closing time. Register a new ID for
+a fresh installation. The per-customer installation list includes both active and closed records.
+Snapshot publication requires the future snapshot intake API.
+
+## Run checks
+
+With the Compose database running, load `.env` as above and run:
+
+```sh
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+REGISTRY_TEST_POSTGRES_URL="postgresql+psycopg://registry:$POSTGRES_PASSWORD@127.0.0.1:${POSTGRES_PORT:-5433}/postgres" \
+  uv run --locked pytest
+```
+
+The test URL must target the PostgreSQL maintenance database `postgres` with permission to
+create databases. Pytest creates and drops its own temporary database for each test session.

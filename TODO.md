@@ -280,12 +280,13 @@ Planned work:
   `POST /api/v1/installations/{installation_id}/snapshots`. Treat 2xx as accepted, 401/403 as
   access denied, 404 as unregistered, 409/422 as rejected with service detail, and 5xx or
   transport failures as unavailable. Rerun manually after resolving the error.
-- [ ] Scaffold the FastAPI service in `registry/` and run it locally with PostgreSQL using Docker
-  Compose. Store customers, installations, and snapshots.
+- [x] Scaffold the FastAPI service in `registry/` and run it locally with PostgreSQL using Docker
+  Compose. Store customers and installations.
+- [ ] Add snapshot storage to the registry.
 - [ ] Accept snapshots for registered installations and store the latest verified snapshot for
   each installation. On a denied or failed refresh, keep the last known snapshot, show its age,
   and mark it stale.
-- [ ] Let the administrator register customers and installations. Support pre-enrollment of
+- [x] Let the administrator register customers and installations. Support pre-enrollment of
   existing installations before their first snapshot is published.
 - [ ] Build the customer list page with React, TypeScript, and Vite. Show each installation's status,
   configured and deployed LZA versions, last pipeline result, and observation time.

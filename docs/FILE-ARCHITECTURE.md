@@ -12,9 +12,10 @@ README.md                 # Operational setup, usage, and command reference
 PROJECT.md                # Product scope, architecture, and durable project decisions
 TODO.md                   # Command inventory and accepted technical implementation work
 ROADMAP.md                # Product directions that require discussion before implementation
-Makefile                  # Documentation generation entry points
+Makefile                  # Build, local deployment, and documentation entry points
 pyproject.toml            # Python package, dependencies, tools, and command entry point
 docs/                     # Human-facing architecture and manual review guidance
+registry/                 # Standalone registry service and PostgreSQL deployment
 scripts/                  # Repository maintenance and documentation generators
 src/lza_workbench/        # Application source and packaged resources
 tests/                    # Automated behavior and architecture checks
@@ -157,6 +158,14 @@ src/lza_workbench/                                            # LZA Workbench pa
 │   ├── schema.py                                             # Top-level workspace schema models for LZA Workbench.
 │   └── target_verification.py                                # Verify an AWS execution context against the configured customer target.
 └── errors.py                                                 # Common exception types for LZA Workbench.
+
+registry/src/lza_registry/                                    # Central service for registering LZA customers and installations.
+├── api.py                                                    # Administrator endpoints for customer and installation registration and lifecycle.
+├── auth.py                                                   # Administrator bearer-token configuration and authentication.
+├── db.py                                                     # PostgreSQL connection and request-scoped sessions.
+├── main.py                                                   # FastAPI startup and liveness for the standalone registry.
+├── models.py                                                 # Customer and installation records persisted in PostgreSQL.
+└── schemas.py                                                # Typed API contracts for registry registration, lookup, and health.
 ```
 <!-- END GENERATED APPLICATION TREE -->
 

@@ -9,6 +9,11 @@ examples.
 
 ## Development Setup
 
+Use `make` to build the Workbench Python distributions and the registry container image.
+Use `make docs` to regenerate the architecture document and the repository map.
+Use `make up` to build and start the local registry, then open
+[http://127.0.0.1:8081](http://127.0.0.1:8081).
+
 Install the project and development dependencies:
 
 ```bash
@@ -188,8 +193,8 @@ a different account.
 
 ## Publishing to the Registry
 
-Register the customer and installation in the registry, then add their IDs and the registry URL
-to `lza-workspace.yaml`.
+Use the [standalone registry](registry/README.md) to register a customer and installation, then
+add their IDs and the registry URL to `lza-workspace.yaml`.
 
 ```yaml
 registry:
@@ -200,7 +205,7 @@ registry:
 
 Set `aws.account_id` and `aws.region` to the installation's management account and home region.
 Run `lza registry publish --dry-run` from the workspace to verify the AWS context and print the
-JSON snapshot. Run `lza registry publish` with the registry credential to send it.
+JSON snapshot. Sending it with `lza registry publish` requires a registry with snapshot intake.
 
 ## Registry Credentials
 

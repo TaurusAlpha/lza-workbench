@@ -86,7 +86,9 @@ class CliConfig(WorkspaceModel):
     dry_run: bool = False
 
 
-_RegistryIdentifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+_RegistryIdentifier = Annotated[
+    str, Field(pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*|-[a-z0-9-]{0,62})$")
+]
 
 
 class RegistryLink(WorkspaceModel):
