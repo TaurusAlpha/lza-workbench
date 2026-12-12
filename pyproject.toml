@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lza-workbench"
-version = "0.42.0"
+version = "0.43.0"
 
 description = "Toolkit for initializing and managing AWS Landing Zone Accelerator workspaces"
 readme = "README.md"
@@ -31,10 +31,15 @@ dev = [
   "complexipy>=8.0.1",
   "import-linter>=2.15.0",
   "alembic>=1.16,<2",
+  "httpx2>=2,<3",
+  "lza-registry",
   "psycopg[binary]>=3.2,<4",
   "pydantic>=2.11,<3",
   "sqlalchemy>=2.0,<2.1",
 ]
+
+[tool.uv.sources]
+lza-registry = { path = "registry", editable = true }
 
 [tool.ruff]
 line-length = 100

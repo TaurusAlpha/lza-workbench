@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lza-registry"
-version = "0.1.0"
+version = "0.2.0"
 description = "Customer and installation registry for LZA deployments"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -20,9 +20,13 @@ dependencies = [
 [dependency-groups]
 dev = [
   "httpx2>=2,<3",
+  "lza-workbench",
   "pytest>=8.4,<10",
   "ruff>=0.12,<1",
 ]
+
+[tool.uv.sources]
+lza-workbench = { path = ".." }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -57,8 +57,10 @@ def test_health_and_admin_authentication(client: TestClient) -> None:
         ("GET", f"{CUSTOMERS}/example"),
         ("POST", f"{CUSTOMERS}/example/installations"),
         ("GET", f"{CUSTOMERS}/example/installations"),
+        ("GET", INSTALLATIONS),
         ("GET", f"{INSTALLATIONS}/one"),
         ("POST", f"{INSTALLATIONS}/one/close"),
+        ("POST", f"{INSTALLATIONS}/one/snapshots"),
     ]
     for method, path in endpoints:
         response = client.request(method, path)
@@ -142,7 +144,8 @@ def test_close_preserves_installation_and_timestamp(client: TestClient) -> None:
     assert closed == {**installation, "status": "CLOSED", "closed_at": closed["closed_at"]}
     assert datetime.fromisoformat(closed["closed_at"]).tzinfo == UTC
     assert client.post(f"{path}/close").json() == closed
-    assert client.get(path).json() == closed
+    detail = client.get(path).json()
+    assert {field: detail[field] for field in closed} == closed
     assert (
         client.post(
             f"{CUSTOMERS}/{customer['id']}/installations",

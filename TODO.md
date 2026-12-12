@@ -282,10 +282,10 @@ Planned work:
   transport failures as unavailable. Rerun manually after resolving the error.
 - [x] Scaffold the FastAPI service in `registry/` and run it locally with PostgreSQL using Docker
   Compose. Store customers and installations.
-- [ ] Add snapshot storage to the registry.
-- [ ] Accept snapshots for registered installations and store the latest verified snapshot for
-  each installation. On a denied or failed refresh, keep the last known snapshot, show its age,
-  and mark it stale.
+- [x] Add append-only snapshot storage to the registry.
+- [x] Accept snapshots for registered installations and expose the latest observed values through
+  the installation read API. On a denied or failed refresh, retain each resource's last observed
+  value, report its age and latest outcome, and mark it stale.
 - [x] Let the administrator register customers and installations. Support pre-enrollment of
   existing installations before their first snapshot is published.
 - [ ] Build the customer list page with React, TypeScript, and Vite. Show each installation's status,

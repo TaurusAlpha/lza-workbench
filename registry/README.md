@@ -69,7 +69,27 @@ registry:
 
 Closing an installation preserves its record and original closing time. Register a new ID for
 a fresh installation. The per-customer installation list includes both active and closed records.
-Snapshot publication requires the future snapshot intake API.
+
+## Publish and read snapshots
+
+After registering with the curl commands above, set the workspace's `aws.account_id`,
+`aws.region`, and installer stack name to the registered values. From that workspace,
+pass the registry token to the Workbench agent and publish:
+
+```sh
+LZA_REGISTRY_TOKEN="$REGISTRY_ADMIN_TOKEN" lza registry publish
+curl --fail-with-body http://127.0.0.1:8081/api/v1/installations/one \
+  -H "Authorization: Bearer $REGISTRY_ADMIN_TOKEN"
+```
+
+Every accepted publication adds a snapshot. The registry binds the installer stack ID when
+it is first observed. Register a new installation under the same customer after a reinstall.
+
+`GET /api/v1/installations` supports `customer_id` and `status` filters. Both the list and detail
+return the latest collection outcome for each resource and retain its last observed value and
+age when a newer collection fails. Both LZA versions use the installer stack's observation.
+An installation is stale before its first publication or when the last receipt reaches
+`REGISTRY_SNAPSHOT_STALE_HOURS` (24 by default).
 
 ## Run checks
 

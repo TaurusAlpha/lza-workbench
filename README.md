@@ -205,7 +205,7 @@ registry:
 
 Set `aws.account_id` and `aws.region` to the installation's management account and home region.
 Run `lza registry publish --dry-run` from the workspace to verify the AWS context and print the
-JSON snapshot. Sending it with `lza registry publish` requires a registry with snapshot intake.
+JSON snapshot. Run `lza registry publish` to send it using the registry credentials below.
 
 ## Registry Credentials
 

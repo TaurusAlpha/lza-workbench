@@ -1,15 +1,15 @@
-"""Administrator endpoints for customer and installation registration and lifecycle."""
+"""Administrator endpoints for registry lifecycle, snapshot intake, and status views."""
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from lza_registry.auth import require_admin
 from lza_registry.db import RegistrySession
-from lza_registry.models import Customer, Installation, InstallationStatus
+from lza_registry.models import Customer, Installation, InstallationStatus, Snapshot
 from lza_registry.schemas import (
     CustomerCreate,
     CustomerResponse,
@@ -18,6 +18,8 @@ from lza_registry.schemas import (
     RegistryError,
     RegistryId,
 )
+from lza_registry.snapshot_schema import ObservationOutcome, SnapshotAccepted, SnapshotIntake
+from lza_registry.snapshot_view import InstallationDetail, InstallationListItem, installation_views
 
 router = APIRouter(
     prefix="/api/v1",
@@ -121,13 +123,114 @@ def list_customer_installations(
 
 
 @router.get(
+    "/installations",
+    operation_id="listInstallations",
+    response_model=list[InstallationListItem],
+)
+def list_installations(
+    request: Request,
+    session: RegistrySession,
+    customer_id: RegistryId | None = None,
+    status: InstallationStatus | None = None,
+) -> list[InstallationListItem]:
+    return [
+        InstallationListItem(
+            id=installation.id,
+            customer_id=installation.customer_id,
+            status=installation.status,
+            **freshness.model_dump(),
+        )
+        for installation, freshness in installation_views(
+            session,
+            request.app.state.stale_after,
+            customer_id=customer_id,
+            status=status,
+        )
+    ]
+
+
+@router.get(
     "/installations/{installation_id}",
     operation_id="getInstallation",
-    response_model=InstallationResponse,
+    response_model=InstallationDetail,
     responses=not_found,
 )
-def get_installation(installation_id: RegistryId, session: RegistrySession) -> Installation:
-    return require_installation(session.get(Installation, installation_id))
+def get_installation(
+    installation_id: RegistryId,
+    request: Request,
+    session: RegistrySession,
+) -> InstallationDetail:
+    views = installation_views(
+        session, request.app.state.stale_after, installation_id=installation_id
+    )
+    if not views:
+        raise HTTPException(status_code=404, detail="Installation not found")
+    installation, freshness = views[0]
+    return InstallationDetail(
+        **InstallationResponse.model_validate(installation).model_dump(), **freshness.model_dump()
+    )
+
+
+def snapshot_conflict(installation: Installation, body: SnapshotIntake) -> str | None:
+    if installation.status == InstallationStatus.CLOSED:
+        return "Installation is closed. Register a new installation under the same customer."
+    expected_fields = (
+        ("installation_id", installation.id, body.installation_id),
+        ("customer_id", installation.customer_id, body.customer_id),
+        (
+            "management_account_id",
+            installation.expected_management_account_id,
+            body.management_account_id,
+        ),
+        ("home_region", installation.expected_home_region, body.home_region),
+        (
+            "installer_stack.name",
+            installation.expected_installer_stack_name,
+            body.installer_stack.name,
+        ),
+    )
+    for field, expected, received in expected_fields:
+        if expected != received:
+            return f"{field} mismatch. Expected {expected!r}, received {received!r}."
+
+    if (
+        installation.installer_stack_id is not None
+        and body.installer_stack.stack_id is not None
+        and installation.installer_stack_id != body.installer_stack.stack_id
+    ):
+        return "Installer stack was recreated. Register a new installation under the same customer."
+    return None
+
+
+@router.post(
+    "/installations/{installation_id}/snapshots",
+    operation_id="publishSnapshot",
+    status_code=201,
+    response_model=SnapshotAccepted,
+    responses=not_found | {409: {"model": RegistryError}, 422: {"model": RegistryError}},
+)
+def publish_snapshot(
+    installation_id: RegistryId,
+    body: SnapshotIntake,
+    request: Request,
+    session: RegistrySession,
+) -> SnapshotAccepted:
+    installation = require_installation(
+        session.get(Installation, installation_id, with_for_update=True)
+    )
+    if conflict := snapshot_conflict(installation, body):
+        token = request.app.state.admin_token.decode("utf-8")
+        raise HTTPException(status_code=409, detail=conflict.replace(token, "[redacted]"))
+
+    if (
+        installation.installer_stack_id is None
+        and body.installer_stack.observation.outcome == ObservationOutcome.OBSERVED
+    ):
+        installation.installer_stack_id = body.installer_stack.stack_id
+    snapshot = Snapshot(installation_id=installation.id, payload=body.model_dump(mode="json"))
+    session.add(snapshot)
+    session.commit()
+    return SnapshotAccepted(received_at=snapshot.received_at)
 
 
 @router.post(
