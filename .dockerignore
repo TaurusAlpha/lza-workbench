@@ -15,12 +15,7 @@
 !frontend/tsconfig.json
 !frontend/vite.config.ts
 !frontend/src/
-!frontend/src/InstallationTable.tsx
-!frontend/src/InstallationTable.test.tsx
-!frontend/src/Registry.tsx
-!frontend/src/api.generated.ts
-!frontend/src/main.tsx
-!frontend/src/registry.css
+!frontend/src/**
 **/node_modules
 **/dist
 **/.venv
@@ -29,4 +24,6 @@
 **/.cache
 **/*_cache
 **/.env*
+**/*.pem
+**/*.key
 **/.git
