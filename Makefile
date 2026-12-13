@@ -55,7 +55,20 @@ backend-lint:
 	uv --directory backend run ruff check .
 
 backend-test:
-	uv --directory backend run pytest
+	@if [ -z "$${REGISTRY_TEST_POSTGRES_URL:-}" ]; then \
+		[ -f "$(COMPOSE_ENV)" ] && \
+		REGISTRY_TEST_POSTGRES_URL=$$(uv run --no-project --env-file "$(COMPOSE_ENV)" python3 -c \
+			'import os; from urllib.parse import quote; \
+			password = quote(os.environ["POSTGRES_PASSWORD"], safe=""); \
+			port = os.environ.get("POSTGRES_PORT") or "5433"; \
+			print(f"postgresql+psycopg://registry:{password}@127.0.0.1:{port}/postgres")' 2>/dev/null) || { \
+			printf '%s\n' 'Could not load the test database settings from deploy/.env.' \
+				'Run make up, or set REGISTRY_TEST_POSTGRES_URL to a /postgres maintenance URL and run uv --directory backend run pytest.' >&2; \
+			exit 1; \
+		}; \
+		export REGISTRY_TEST_POSTGRES_URL; \
+	fi; \
+	exec uv --directory backend run pytest
 
 frontend-typecheck:
 	npm --prefix frontend run typecheck
