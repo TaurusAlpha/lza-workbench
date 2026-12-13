@@ -1,6 +1,7 @@
 .PHONY: all build dev-setup workbench-build registry-build up down docs repo-map file-architecture \
 	workbench-dev backend-dev frontend-dev \
-	workbench-lint workbench-test backend-test frontend-build frontend-api server-up server-down
+	check workbench-lint workbench-test backend-lint backend-test \
+	frontend-typecheck frontend-lint frontend-build frontend-api server-up server-down
 
 REPOMIX_VERSION ?= 1.18.0
 COMPOSE_ENV := deploy/.env
@@ -42,14 +43,25 @@ backend-dev:
 frontend-dev:
 	npm --prefix frontend ci
 
+check: workbench-lint backend-lint frontend-typecheck frontend-lint
+
 workbench-lint:
 	uv --directory workbench run ruff check .
 
 workbench-test:
 	uv --directory workbench run pytest
 
+backend-lint:
+	uv --directory backend run --locked ruff check .
+
 backend-test:
 	uv --directory backend run --locked pytest
+
+frontend-typecheck:
+	npm --prefix frontend run typecheck
+
+frontend-lint:
+	npm --prefix frontend run lint
 
 frontend-build:
 	cd frontend && npm run build
