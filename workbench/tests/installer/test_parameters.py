@@ -121,6 +121,10 @@ def test_is_installer_parameter_applicable_codecommit_and_codeconnection() -> No
     )
     config.installer.source_code.repository_type = "codecommit"
     config.configuration.repository.type = "codeconnection"
+    config.configuration.repository.codeconnection_arn = (
+        "arn:aws:codeconnections:us-east-1:123456789012:connection/test-id"
+    )
+    config.configuration.repository.owner = "example-owner"
     config.installer.options.enable_approval_stage = True
 
     assert is_installer_parameter_applicable(config, "RepositoryOwner") is False
