@@ -295,6 +295,59 @@ Planned work:
 - [x] Build the customer list page with React, TypeScript, and Vite. Show each installation's status,
   configured and deployed LZA versions, last pipeline result, and observation time.
 
+## Observed Changes
+
+Planned work:
+
+- [ ] Define an observed change as a difference between comparable values from successive accepted
+  snapshots of the same installation, ordered by snapshot ID. A value is comparable when its
+  resource outcome is `OBSERVED` or `ABSENT`. Use the first comparable value as the baseline. Skip
+  `ACCESS_DENIED`, `AUTH_UNAVAILABLE`, `COLLECTION_FAILED` and `NOT_COLLECTED`: these are losses of
+  visibility already shown as staleness. Compare the next comparable value with the last
+  comparable baseline, so a visibility gap never produces a change by itself.
+- [ ] Compare only settled states for the installer stack status and the pipeline status. Ignore
+  intermediate states (`*_IN_PROGRESS` stack statuses, and pipeline `InProgress` and `Stopping`)
+  so a single deployment does not produce several entries.
+- [ ] Derive changes at read time from the append-only snapshots, using the same per-resource
+  rules as the current view. Do not keep a second history.
+- [ ] Add `GET /api/v1/installations/{installation_id}/changes` and `GET /api/v1/changes`. Return
+  paginated results, newest first, with optional customer and installation filters on the
+  cross-installation endpoint. Expose the full history retained in snapshots. Include installation
+  ID, field, category, severity, previous and current values, snapshot references, observation
+  time when available, and `actor: "unknown"`. Order the feed by the newer snapshot's receipt time.
+- [ ] Show a recent-changes indicator on the customer list (changes within the last 7 days) and a
+  read-only change list for each installation. Show previous and current values, observation time
+  when available, and "Actor unknown". Keep the indicator separate from staleness and describe
+  only what the snapshots show.
+- [ ] Document the known limitation: changes are detected only when a snapshot is published, so
+  detection is as fresh as the last `lza registry publish`. Scheduled publication is a separate,
+  later decision.
+
+Change rules:
+
+| Published field or resource | Reported change | Category | Severity |
+|---|---|---|---|
+| `schema_version`, `customer_id`, `installation_id`, `management_account_id`, `home_region` | None. Schema version governs decoding. Identity and scope are enforced at intake. | — | Excluded |
+| `configured_lza_version`, `deployed_lza_version` | Report each version independently when its comparable value changes. Use the installer stack outcome for both, as the current view does. Treat `release/` as a branch prefix. | Version change | Informational |
+| Installer stack `name`, `stack_id` | None. Intake checks the stack name and rejects a different stack ID with `409` once one is recorded. A stack recreated outside Workbench appears as absent and is then rejected by intake until a new installation is registered. | — | Excluded |
+| Installer stack `status` | Report a transition between settled statuses. | Stack status change | Informational. Warning when the new status indicates failure or rollback. |
+| Any resource (installer stack, configuration repository, either pipeline) | Report a transition from `OBSERVED` to `ABSENT`, and from `ABSENT` back to `OBSERVED`. | Resource absent / reappeared | Warning when absent. Informational when it reappears. |
+| Configuration repository `type`, `location` | Report a change of type or normalized location. Combine both into one entry when they change in the same snapshot. | Repository change | Informational |
+| Installer and configuration pipeline `name` | Report a name change. Start a new result baseline for that pipeline name. | Pipeline identity change | Informational |
+| Installer and configuration pipeline `status`, `execution_id` | Report when the settled result changes, including entry into `Failed` and recovery. Include execution IDs as context. A new execution with the same result adds no entry. | Pipeline result change | Warning on entry into `Failed`. Informational otherwise. |
+| Each resource's `observation.outcome`, `observed_at`, `last_attempt_at` | No standalone changes. The outcome determines comparability. `observed_at` supplies the observation time. | — | Excluded |
+
+Notes:
+
+- A null field leaves its last comparable baseline in place. A change is reported at the time the
+  difference was seen; the exact time and cause of the underlying change remain unknown, and the
+  actor is always unknown in this increment.
+- Later, reported local operation outcomes (CLI, Web, or worker) can be related to an observed
+  change when both refer to the same installation and there is supporting evidence, such as a
+  matching pipeline execution ID. The operation report explains what Workbench attempted; the
+  observed change remains a separate fact about what AWS reported. A nearby operation alone does
+  not establish who caused a change.
+
 ## Workspace Configuration
 
 Planned work:
