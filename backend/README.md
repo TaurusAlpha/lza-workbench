@@ -123,6 +123,22 @@ age when a newer collection fails. Both LZA versions use the installer stack's o
 An installation is stale before its first publication or when the last receipt reaches
 `REGISTRY_SNAPSHOT_STALE_HOURS` (24 by default).
 
+## Observed changes
+
+Use `GET /api/v1/installations/{installation_id}/changes` for one installation or
+`GET /api/v1/changes` for the registry-wide feed. Both accept `limit` and `offset`.
+The registry-wide feed also accepts `customer_id`, `installation_id`, `severity`, and
+`since` (a timezone-aware timestamp compared with the snapshot receipt time).
+
+```sh
+curl --fail-with-body \
+  -H 'Authorization: Bearer <administrator-bearer-token>' \
+  '<registry-url>/api/v1/installations/<installation-id>/changes?limit=20'
+```
+
+Changes are detected only when a snapshot is published, so detection is as fresh as the last
+`lza registry publish`.
+
 ## Run checks
 
 With the Compose database running, load `deploy/.env` as above and run from `backend/`:

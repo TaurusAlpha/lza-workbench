@@ -299,18 +299,18 @@ Planned work:
 
 Planned work:
 
-- [ ] Define an observed change as a difference between comparable values from successive accepted
+- [x] Define an observed change as a difference between comparable values from successive accepted
   snapshots of the same installation, ordered by snapshot ID. A value is comparable when its
   resource outcome is `OBSERVED` or `ABSENT`. Use the first comparable value as the baseline. Skip
   `ACCESS_DENIED`, `AUTH_UNAVAILABLE`, `COLLECTION_FAILED` and `NOT_COLLECTED`: these are losses of
   visibility already shown as staleness. Compare the next comparable value with the last
   comparable baseline, so a visibility gap never produces a change by itself.
-- [ ] Compare only settled states for the installer stack status and the pipeline status. Ignore
+- [x] Compare only settled states for the installer stack status and the pipeline status. Ignore
   intermediate states (`*_IN_PROGRESS` stack statuses, and pipeline `InProgress` and `Stopping`)
   so a single deployment does not produce several entries.
-- [ ] Derive changes at read time from the append-only snapshots, using the same per-resource
+- [x] Derive changes at read time from the append-only snapshots, using the same per-resource
   rules as the current view. Do not keep a second history.
-- [ ] Add `GET /api/v1/installations/{installation_id}/changes` and `GET /api/v1/changes`. Return
+- [x] Add `GET /api/v1/installations/{installation_id}/changes` and `GET /api/v1/changes`. Return
   paginated results, newest first, with optional customer and installation filters on the
   cross-installation endpoint. Expose the full history retained in snapshots. Include installation
   ID, field, category, severity, previous and current values, snapshot references, observation
@@ -319,7 +319,7 @@ Planned work:
   read-only change list for each installation. Show previous and current values, observation time
   when available, and "Actor unknown". Keep the indicator separate from staleness and describe
   only what the snapshots show.
-- [ ] Document the known limitation: changes are detected only when a snapshot is published, so
+- [x] Document the known limitation: changes are detected only when a snapshot is published, so
   detection is as fresh as the last `lza registry publish`. Scheduled publication is a separate,
   later decision.
 

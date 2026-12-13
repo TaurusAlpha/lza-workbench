@@ -1,13 +1,17 @@
-"""Administrator endpoints for registry lifecycle, snapshot intake, and status views."""
+"""Administrator endpoints for registry lifecycle, snapshots, status, and change feeds."""
 
 from datetime import UTC, datetime
+from itertools import groupby
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import AwareDatetime
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from lza_registry.auth import require_admin
+from lza_registry.changes import ChangeSeverity, ChangesPage, derive_changes, load_snapshots
 from lza_registry.db import RegistrySession
 from lza_registry.models import Customer, Installation, InstallationStatus, Snapshot
 from lza_registry.schemas import (
@@ -170,6 +174,67 @@ def get_installation(
     installation, freshness = views[0]
     return InstallationDetail(
         **InstallationResponse.model_validate(installation).model_dump(), **freshness.model_dump()
+    )
+
+
+def _change_page(
+    session: Session,
+    *,
+    limit: int,
+    offset: int,
+    installation_id: str | None = None,
+    customer_id: str | None = None,
+    severity: ChangeSeverity | None = None,
+    since: datetime | None = None,
+) -> ChangesPage:
+    snapshots = load_snapshots(session, installation_id=installation_id, customer_id=customer_id)
+    changes = [
+        change
+        for _, history in groupby(snapshots, key=lambda snapshot: snapshot.payload.installation_id)
+        for change in derive_changes(history)
+        if (severity is None or change.severity == severity)
+        and (since is None or change.received_at >= since)
+    ]
+    changes.sort(
+        key=lambda change: (change.received_at, change.current_snapshot_id, change.field),
+        reverse=True,
+    )
+    return ChangesPage(items=changes[offset : offset + limit], total=len(changes))
+
+
+@router.get(
+    "/installations/{installation_id}/changes",
+    operation_id="list_installation_changes",
+    responses=not_found,
+)
+def list_installation_changes(
+    installation_id: RegistryId,
+    session: RegistrySession,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ChangesPage:
+    require_installation(session.get(Installation, installation_id))
+    return _change_page(session, installation_id=installation_id, limit=limit, offset=offset)
+
+
+@router.get("/changes", operation_id="list_changes")
+def list_changes(
+    session: RegistrySession,
+    customer_id: RegistryId | None = None,
+    installation_id: RegistryId | None = None,
+    severity: ChangeSeverity | None = None,
+    since: AwareDatetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ChangesPage:
+    return _change_page(
+        session,
+        installation_id=installation_id,
+        customer_id=customer_id,
+        severity=severity,
+        since=since,
+        limit=limit,
+        offset=offset,
     )
 
 
