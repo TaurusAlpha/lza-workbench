@@ -181,8 +181,9 @@ to publish local configuration without starting the pipeline. `lza config deploy
 and starts the configuration pipeline.
 
 For S3-backed configuration, archive exclusions come from `configuration.packaging.exclude` in
-`lza-workspace.yaml` and the workspace root `.gitignore`. Use `--dry-run` to inspect synchronization
-before changing local or remote content.
+`lza-workspace.yaml` and the `.gitignore` at the root of the configuration directory
+(`aws-accelerator-config/` by default). Use `--dry-run` to inspect synchronization before changing
+local or remote content.
 
 ## AWS Authentication
 
