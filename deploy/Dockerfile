@@ -2,7 +2,10 @@ FROM node:22-bookworm-slim AS web
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
-COPY frontend/ ./
+COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
+COPY frontend/src/InstallationTable.tsx frontend/src/InstallationTable.test.tsx \
+    frontend/src/Registry.tsx frontend/src/api.generated.ts frontend/src/main.tsx \
+    frontend/src/registry.css ./src/
 RUN npm run build
 
 FROM python:3.13-slim

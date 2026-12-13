@@ -355,37 +355,6 @@ wheels = [
 ]
 
 [[package]]
-name = "lza-registry"
-version = "0.3.0"
-source = { editable = "../backend" }
-dependencies = [
-    { name = "alembic" },
-    { name = "fastapi" },
-    { name = "psycopg", extra = ["binary"] },
-    { name = "pydantic" },
-    { name = "sqlalchemy" },
-    { name = "uvicorn" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "alembic", specifier = ">=1.16,<2" },
-    { name = "fastapi", specifier = ">=0.115,<1" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
-    { name = "pydantic", specifier = ">=2.11,<3" },
-    { name = "sqlalchemy", specifier = ">=2.0,<2.1" },
-    { name = "uvicorn", specifier = ">=0.34,<1" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "httpx2", specifier = ">=2,<3" },
-    { name = "lza-workbench", directory = "." },
-    { name = "pytest", specifier = ">=8.4,<10" },
-    { name = "ruff", specifier = ">=0.12,<1" },
-]
-
-[[package]]
 name = "lza-workbench"
 version = "0.44.0"
 source = { editable = "." }
@@ -406,7 +375,6 @@ dev = [
     { name = "complexipy" },
     { name = "httpx2" },
     { name = "import-linter" },
-    { name = "lza-registry" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pytest" },
@@ -432,7 +400,6 @@ dev = [
     { name = "complexipy", specifier = ">=8.0.1" },
     { name = "httpx2", specifier = ">=2,<3" },
     { name = "import-linter", specifier = ">=2.15.0" },
-    { name = "lza-registry", editable = "../backend" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = ">=2.11,<3" },
     { name = "pytest", specifier = ">=8.4.0" },

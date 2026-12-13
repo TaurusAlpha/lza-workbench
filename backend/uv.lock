@@ -304,7 +304,6 @@ dev = [
     { name = "complexipy", specifier = ">=8.0.1" },
     { name = "httpx2", specifier = ">=2,<3" },
     { name = "import-linter", specifier = ">=2.15.0" },
-    { name = "lza-registry", editable = "." },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = ">=2.11,<3" },
     { name = "pytest", specifier = ">=8.4.0" },

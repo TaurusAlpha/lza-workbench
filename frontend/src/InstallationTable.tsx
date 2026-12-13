@@ -100,7 +100,7 @@ export function InstallationTable({ installations }: { installations: Installati
           <NativeSelect aria-label="Customer" value={customer} onChange={(event) => setCustomer(event.currentTarget.value)}
             data={[{ value: '', label: 'All customers' }, ...(customer && !customers.some(([id]) => id === customer) ? [customer] : []),
               ...customers.map(([value, label]) => ({ value, label }))]} />
-          <NativeSelect aria-label="Status" value={status} onChange={(event) => setStatus(event.currentTarget.value)}
+          <NativeSelect aria-label="Installation lifecycle" value={status} onChange={(event) => setStatus(event.currentTarget.value)}
             data={[{ value: '', label: 'All statuses' }, { value: 'ACTIVE', label: 'Active' }, { value: 'CLOSED', label: 'Closed' }]} />
         </div>
       </div>

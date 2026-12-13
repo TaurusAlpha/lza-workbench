@@ -1,5 +1,6 @@
-.PHONY: all build workbench-build registry-build up down docs repo-map file-architecture \
-	workbench-lint workbench-test backend-test frontend-build server-up server-down
+.PHONY: all build dev-setup workbench-build registry-build up down docs repo-map file-architecture \
+	workbench-dev backend-dev frontend-dev \
+	workbench-lint workbench-test backend-test frontend-build frontend-api server-up server-down
 
 REPOMIX_VERSION ?= 1.18.0
 COMPOSE_ENV := $(or $(wildcard deploy/.env),$(wildcard registry/.env),deploy/.env)
@@ -30,6 +31,17 @@ server-up: registry-build
 server-down:
 	cd deploy && $(COMPOSE) down
 
+dev-setup: workbench-dev backend-dev frontend-dev
+
+workbench-dev:
+	uv --directory workbench sync --all-groups --all-extras
+
+backend-dev:
+	uv --directory backend sync --all-groups --all-extras
+
+frontend-dev:
+	npm --prefix frontend ci
+
 workbench-lint:
 	uv --directory workbench run ruff check .
 
@@ -41,6 +53,10 @@ backend-test:
 
 frontend-build:
 	cd frontend && npm run build
+
+# Start the server first so the OpenAPI document is available.
+frontend-api:
+	npm --prefix frontend run generate:api -- http://127.0.0.1:8081/openapi.json
 
 # LLM-facing repository map: generated on demand and gitignored to avoid commit churn
 repo-map:

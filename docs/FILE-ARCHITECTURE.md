@@ -47,7 +47,7 @@ Engineer machine                                      Central deployment
 
 ```text
 AGENTS.md                 # Rules for agents working in this repository
-README.md                 # Operational setup, usage, and command reference
+README.md                 # Repository overview and links to the Workbench and registry guides
 PROJECT.md                # Product scope, architecture, and durable project decisions
 TODO.md                   # Command inventory and accepted technical implementation work
 ROADMAP.md                # Product directions that require discussion before implementation

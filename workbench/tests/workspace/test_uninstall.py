@@ -146,8 +146,8 @@ def test_resolve_target_accounts_from_profiles_file(tmp_path: Path) -> None:
     profiles_file = tmp_path / "profiles.json"
     profiles_file.write_text(
         """[
-            {"profile": "boj-opswat", "account_id": "066949449104", "name": "OpsWat"},
-            {"profile": "boj-network", "account_id": "741448948161", "name": "Network"}
+            {"profile": "example-management", "account_id": "111111111111", "name": "OpsWat"},
+            {"profile": "example-network", "account_id": "222222222222", "name": "Network"}
         ]""",
         encoding="utf-8",
     )
@@ -156,13 +156,13 @@ def test_resolve_target_accounts_from_profiles_file(tmp_path: Path) -> None:
     target = UninstallTarget(
         customer_name="Test",
         customer_slug="test",
-        management_account_id="066949449104",
-        management_profile="boj-opswat",
+        management_account_id="111111111111",
+        management_profile="example-management",
     )
 
     class DummyExecContext:
-        identity = {"account": "066949449104"}
-        account_id = "066949449104"
+        identity = {"account": "111111111111"}
+        account_id = "111111111111"
         class Factory:
             pass
         factory = Factory()
@@ -170,10 +170,10 @@ def test_resolve_target_accounts_from_profiles_file(tmp_path: Path) -> None:
     targets = resolve_target_accounts(target, DummyExecContext(), options)  # type: ignore
 
     assert len(targets) == 2
-    assert targets[0].account_id == "066949449104"
+    assert targets[0].account_id == "111111111111"
     assert targets[0].is_management is True
-    assert targets[0].profile == "boj-opswat"
-    assert targets[1].account_id == "741448948161"
+    assert targets[0].profile == "example-management"
+    assert targets[1].account_id == "222222222222"
     assert targets[1].is_management is False
 
 

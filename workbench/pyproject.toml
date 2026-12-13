@@ -32,14 +32,10 @@ dev = [
   "import-linter>=2.15.0",
   "alembic>=1.16,<2",
   "httpx2>=2,<3",
-  "lza-registry",
   "psycopg[binary]>=3.2,<4",
   "pydantic>=2.11,<3",
   "sqlalchemy>=2.0,<2.1",
 ]
-
-[tool.uv.sources]
-lza-registry = { path = "../backend", editable = true }
 
 [tool.ruff]
 line-length = 100
