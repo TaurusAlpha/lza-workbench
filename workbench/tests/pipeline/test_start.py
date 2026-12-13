@@ -178,14 +178,14 @@ def test_offline_pipeline_status_reconciles_newer_start_record_without_fabricati
     from datetime import UTC, datetime, timedelta
 
     from lza_workbench.infrastructure.aws.session import AwsExecutionContext
-    from lza_workbench.pipeline.state import PipelineObservation, PipelineOperationRecord
-    from lza_workbench.pipeline.status import get_pipeline_status_workflow
+    from lza_workbench.pipeline.state import PipelineObservationRecord, PipelineOperationRecord
+    from lza_workbench.pipeline.status import get_pipeline_snapshot_workflow
     from lza_workbench.workspace.persistence import write_workspace_state
 
     t0 = datetime(2026, 5, 1, 12, 0, 0, tzinfo=UTC)
     t1 = t0 + timedelta(minutes=5)
     state = load_workspace_state(configured_workspace)
-    state.pipelines.configuration.observation = PipelineObservation(
+    state.pipelines.configuration.observation = PipelineObservationRecord(
         pipeline_name="AWSAccelerator-Pipeline",
         execution_id="exec-old-failed",
         status="Failed",
@@ -197,7 +197,8 @@ def test_offline_pipeline_status_reconciles_newer_start_record_without_fabricati
     state.pipelines.configuration.last_operation = PipelineOperationRecord(
         pipeline_name="AWSAccelerator-Pipeline",
         execution_id="exec-new-started",
-        action="started",
+        action="start",
+        status="Started",
         recorded_at=t1,
     )
     write_workspace_state(configured_workspace, state)
@@ -208,12 +209,11 @@ def test_offline_pipeline_status_reconciles_newer_start_record_without_fabricati
         identity=None,
         error="Offline",
     )
-    result = get_pipeline_status_workflow(
+    result = get_pipeline_snapshot_workflow(
         target_dir=configured_workspace,
         aws_context=offline_aws,
     )
-    assert result.configuration is not None
-    assert result.configuration.is_live is False
-    assert result.configuration.latest_execution_id == "exec-new-started"
-    assert result.configuration.status is None
-    assert result.configuration.failed_stage is None
+    assert result.is_live is False
+    assert result.execution_id == "exec-new-started"
+    assert result.status == "Unknown"
+    assert result.failed_stage is None

@@ -1,10 +1,11 @@
-"""Derive observed installation changes from accepted snapshot history."""
+"""Derive and page observed installation changes from accepted snapshot history."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import groupby
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import AwareDatetime, BaseModel
@@ -317,3 +318,28 @@ def load_snapshots(
             received_at=snapshot.received_at,
             payload=SnapshotIntake.model_validate(snapshot.payload),
         )
+
+
+def read_changes_page(
+    session: Session,
+    *,
+    limit: int,
+    offset: int,
+    installation_id: str | None = None,
+    customer_id: str | None = None,
+    severity: ChangeSeverity | None = None,
+    since: datetime | None = None,
+) -> ChangesPage:
+    snapshots = load_snapshots(session, installation_id=installation_id, customer_id=customer_id)
+    changes = [
+        change
+        for _, history in groupby(snapshots, key=lambda snapshot: snapshot.payload.installation_id)
+        for change in derive_changes(history)
+        if (severity is None or change.severity == severity)
+        and (since is None or change.received_at >= since)
+    ]
+    changes.sort(
+        key=lambda change: (change.received_at, change.current_snapshot_id, change.field),
+        reverse=True,
+    )
+    return ChangesPage(items=changes[offset : offset + limit], total=len(changes))

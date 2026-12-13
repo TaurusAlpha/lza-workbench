@@ -404,13 +404,16 @@ def test_apply_workspace_import_preserves_existing_installer_deployment(tmp_path
         "TemplateBody": '{"Description": "Imported installer", "Parameters": {}}'
     }
 
+    discovered_at = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
     with (
         patch("lza_workbench.infrastructure.aws.session.AwsClientFactory.validate_identity") as mock_val,
         patch(
             "lza_workbench.infrastructure.aws.session.AwsClientFactory.get_client",
             return_value=mock_cfn,
         ),
+        patch("lza_workbench.installer.state.datetime", wraps=datetime) as installer_clock,
     ):
+        installer_clock.now.return_value = discovered_at
         mock_val.return_value = {
             "account": "123456789012",
             "arn": "arn:aws:iam::123456789012:user/admin",
@@ -425,9 +428,12 @@ def test_apply_workspace_import_preserves_existing_installer_deployment(tmp_path
             )
         )
 
-    # Simulate that .lza/state.json was created and has a newer deployment recorded before apply
-    t0 = datetime(2026, 6, 1, 10, 0, 0, tzinfo=UTC)
-    t_newer = t0 + timedelta(hours=1)
+    discovered_observation = preparation.result.state.installer.observation
+    assert discovered_observation is not None
+    assert discovered_observation.observed_at == discovered_at
+
+    # Simulate a deployment recorded between discovery and apply.
+    t_newer = discovered_at + timedelta(hours=1)
     state = WorkspaceState.from_config(preparation.result.config)
     state.installer.last_deployment = InstallerDeploymentRecord(
         operation="DEPLOY",

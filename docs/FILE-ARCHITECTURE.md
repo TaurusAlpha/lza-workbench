@@ -205,8 +205,10 @@ workbench/src/lza_workbench/                                  # LZA Workbench pa
 backend/src/lza_registry/                                     # Central service for registering LZA customers and installations.
 ├── api.py                                                    # Administrator endpoints for registry lifecycle, snapshots, status, and change feeds.
 ├── auth.py                                                   # Administrator bearer-token configuration and authentication.
-├── changes.py                                                # Derive observed installation changes from accepted snapshot history.
+├── changes.py                                                # Derive and page observed installation changes from accepted snapshot history.
 ├── db.py                                                     # PostgreSQL connection and request-scoped sessions.
+├── intake.py                                                 # Validate snapshot identity and persist accepted snapshots.
+├── lifecycle.py                                              # Persist and query registry customer and installation lifecycle records.
 ├── main.py                                                   # FastAPI startup, validation errors, liveness, and web serving for the registry.
 ├── models.py                                                 # Customer, installation, and snapshot records persisted in PostgreSQL.
 ├── schemas.py                                                # Typed API contracts for registry registration, lookup, and health.

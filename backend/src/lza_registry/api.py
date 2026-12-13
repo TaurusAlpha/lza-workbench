@@ -1,19 +1,17 @@
 """Administrator endpoints for registry lifecycle, snapshots, status, and change feeds."""
 
-from datetime import UTC, datetime
-from itertools import groupby
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import AwareDatetime
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from lza_registry import lifecycle
 from lza_registry.auth import require_admin
-from lza_registry.changes import ChangeSeverity, ChangesPage, derive_changes, load_snapshots
+from lza_registry.changes import ChangeSeverity, ChangesPage, read_changes_page
 from lza_registry.db import RegistrySession
-from lza_registry.models import Customer, Installation, InstallationStatus, Snapshot
+from lza_registry.intake import SnapshotConflictError, accept_snapshot
+from lza_registry.models import Customer, Installation, InstallationStatus
 from lza_registry.schemas import (
     CustomerCreate,
     CustomerResponse,
@@ -22,7 +20,7 @@ from lza_registry.schemas import (
     RegistryError,
     RegistryId,
 )
-from lza_registry.snapshot_schema import ObservationOutcome, SnapshotAccepted, SnapshotIntake
+from lza_registry.snapshot_schema import SnapshotAccepted, SnapshotIntake
 from lza_registry.snapshot_view import InstallationDetail, InstallationListItem, installation_views
 
 router = APIRouter(
@@ -36,7 +34,7 @@ duplicate = {409: {"model": RegistryError}}
 
 
 def require_customer(session: Session, customer_id: str) -> Customer:
-    customer = session.get(Customer, customer_id)
+    customer = lifecycle.find_customer(session, customer_id)
     if customer is None:
         raise HTTPException(status_code=404, detail="Customer not found")
     return customer
@@ -56,22 +54,15 @@ def require_installation(installation: Installation | None) -> Installation:
     responses=duplicate,
 )
 def register_customer(body: CustomerCreate, session: RegistrySession) -> Customer:
-    statement = (
-        insert(Customer)
-        .values(**body.model_dump())
-        .on_conflict_do_nothing(index_elements=[Customer.id])
-        .returning(Customer)
-    )
-    customer = session.scalars(statement).one_or_none()
+    customer = lifecycle.register_customer(session, body)
     if customer is None:
         raise HTTPException(status_code=409, detail="Customer ID already exists")
-    session.commit()
     return customer
 
 
 @router.get("/customers", operation_id="listCustomers", response_model=list[CustomerResponse])
 def list_customers(session: RegistrySession) -> list[Customer]:
-    return list(session.scalars(select(Customer).order_by(Customer.id)))
+    return lifecycle.list_customers(session)
 
 
 @router.get(
@@ -95,16 +86,9 @@ def register_installation(
     customer_id: RegistryId, body: InstallationCreate, session: RegistrySession
 ) -> Installation:
     require_customer(session, customer_id)
-    statement = (
-        insert(Installation)
-        .values(customer_id=customer_id, **body.model_dump())
-        .on_conflict_do_nothing(index_elements=[Installation.id])
-        .returning(Installation)
-    )
-    installation = session.scalars(statement).one_or_none()
+    installation = lifecycle.register_installation(session, customer_id, body)
     if installation is None:
         raise HTTPException(status_code=409, detail="Installation ID already exists")
-    session.commit()
     return installation
 
 
@@ -118,12 +102,7 @@ def list_customer_installations(
     customer_id: RegistryId, session: RegistrySession
 ) -> list[Installation]:
     require_customer(session, customer_id)
-    statement = (
-        select(Installation)
-        .where(Installation.customer_id == customer_id)
-        .order_by(Installation.id)
-    )
-    return list(session.scalars(statement))
+    return lifecycle.list_customer_installations(session, customer_id)
 
 
 @router.get(
@@ -177,34 +156,9 @@ def get_installation(
     )
 
 
-def _change_page(
-    session: Session,
-    *,
-    limit: int,
-    offset: int,
-    installation_id: str | None = None,
-    customer_id: str | None = None,
-    severity: ChangeSeverity | None = None,
-    since: datetime | None = None,
-) -> ChangesPage:
-    snapshots = load_snapshots(session, installation_id=installation_id, customer_id=customer_id)
-    changes = [
-        change
-        for _, history in groupby(snapshots, key=lambda snapshot: snapshot.payload.installation_id)
-        for change in derive_changes(history)
-        if (severity is None or change.severity == severity)
-        and (since is None or change.received_at >= since)
-    ]
-    changes.sort(
-        key=lambda change: (change.received_at, change.current_snapshot_id, change.field),
-        reverse=True,
-    )
-    return ChangesPage(items=changes[offset : offset + limit], total=len(changes))
-
-
 @router.get(
     "/installations/{installation_id}/changes",
-    operation_id="list_installation_changes",
+    operation_id="listInstallationChanges",
     responses=not_found,
 )
 def list_installation_changes(
@@ -213,11 +167,11 @@ def list_installation_changes(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> ChangesPage:
-    require_installation(session.get(Installation, installation_id))
-    return _change_page(session, installation_id=installation_id, limit=limit, offset=offset)
+    require_installation(lifecycle.find_installation(session, installation_id))
+    return read_changes_page(session, installation_id=installation_id, limit=limit, offset=offset)
 
 
-@router.get("/changes", operation_id="list_changes")
+@router.get("/changes", operation_id="listChanges")
 def list_changes(
     session: RegistrySession,
     customer_id: RegistryId | None = None,
@@ -227,7 +181,7 @@ def list_changes(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> ChangesPage:
-    return _change_page(
+    return read_changes_page(
         session,
         installation_id=installation_id,
         customer_id=customer_id,
@@ -236,37 +190,6 @@ def list_changes(
         limit=limit,
         offset=offset,
     )
-
-
-def snapshot_conflict(installation: Installation, body: SnapshotIntake) -> str | None:
-    if installation.status == InstallationStatus.CLOSED:
-        return "Installation is closed. Register a new installation under the same customer."
-    expected_fields = (
-        ("installation_id", installation.id, body.installation_id),
-        ("customer_id", installation.customer_id, body.customer_id),
-        (
-            "management_account_id",
-            installation.expected_management_account_id,
-            body.management_account_id,
-        ),
-        ("home_region", installation.expected_home_region, body.home_region),
-        (
-            "installer_stack.name",
-            installation.expected_installer_stack_name,
-            body.installer_stack.name,
-        ),
-    )
-    for field, expected, received in expected_fields:
-        if expected != received:
-            return f"{field} mismatch. Expected {expected!r}, received {received!r}."
-
-    if (
-        installation.installer_stack_id is not None
-        and body.installer_stack.stack_id is not None
-        and installation.installer_stack_id != body.installer_stack.stack_id
-    ):
-        return "Installer stack was recreated. Register a new installation under the same customer."
-    return None
 
 
 @router.post(
@@ -282,21 +205,14 @@ def publish_snapshot(
     request: Request,
     session: RegistrySession,
 ) -> SnapshotAccepted:
-    installation = require_installation(
-        session.get(Installation, installation_id, with_for_update=True)
-    )
-    if conflict := snapshot_conflict(installation, body):
+    try:
+        snapshot = accept_snapshot(session, installation_id, body)
+    except SnapshotConflictError as exc:
         token = request.app.state.admin_token.decode("utf-8")
-        raise HTTPException(status_code=409, detail=conflict.replace(token, "[redacted]"))
+        raise HTTPException(status_code=409, detail=str(exc).replace(token, "[redacted]")) from None
 
-    if (
-        installation.installer_stack_id is None
-        and body.installer_stack.observation.outcome == ObservationOutcome.OBSERVED
-    ):
-        installation.installer_stack_id = body.installer_stack.stack_id
-    snapshot = Snapshot(installation_id=installation.id, payload=body.model_dump(mode="json"))
-    session.add(snapshot)
-    session.commit()
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="Installation not found")
     return SnapshotAccepted(received_at=snapshot.received_at)
 
 
@@ -307,11 +223,4 @@ def publish_snapshot(
     responses=not_found,
 )
 def close_installation(installation_id: RegistryId, session: RegistrySession) -> Installation:
-    installation = require_installation(
-        session.get(Installation, installation_id, with_for_update=True)
-    )
-    if installation.status == InstallationStatus.ACTIVE:
-        installation.status = InstallationStatus.CLOSED
-        installation.closed_at = datetime.now(UTC)
-    session.commit()
-    return installation
+    return require_installation(lifecycle.close_installation(session, installation_id))

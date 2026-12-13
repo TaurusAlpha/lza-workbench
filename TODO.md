@@ -167,6 +167,8 @@ configuration without modifying AWS resources.
 - [ ] Report validation-only readiness for the selected installer source, including its required
   GitHub secret/repository, CodeCommit repository and branch, or S3 source object. Keep source
   provisioning and synchronization in their dedicated future workflows.
+  The plan checks the GitHub secret and the CodeCommit repository and branch. GitHub repository
+  access and S3 source-object checks remain open.
 
 ### `lza installer deploy`
 
@@ -280,10 +282,8 @@ Planned work:
   Fail with an actionable error if either value differs or cannot be verified.
 - [x] Add `interfaces.agent` and a `lza registry publish` command that calls the existing read-only status workflow
   with an explicit `CustomerEnvironmentTarget` and `AwsExecutionContext`. Publish the snapshot
-  over outbound HTTPS using a bearer token and JSON at
-  `POST /api/v1/installations/{installation_id}/snapshots`. Treat 2xx as accepted, 401/403 as
-  access denied, 404 as unregistered, 409/422 as rejected with service detail, and 5xx or
-  transport failures as unavailable. Rerun manually after resolving the error.
+  over outbound HTTPS using a bearer token and JSON as described in the
+  [registry snapshot contract](docs/registry-contract.md). Rerun manually after resolving the error.
 - [x] Scaffold the FastAPI service in `backend/` and run it locally with PostgreSQL using Docker
   Compose. Store customers and installations.
 - [x] Add append-only snapshot storage to the registry.

@@ -153,7 +153,7 @@ def test_apply_installer_deployment_records_terminal_failure(
     assert state.installer.observation.stack_id == "stack-id"
     assert state.installer.observation.stack_status == "UPDATE_ROLLBACK_COMPLETE"
     assert state.installer.last_deployment is not None
-    assert state.installer.last_deployment.stack_status == "UPDATE_ROLLBACK_COMPLETE"
+    assert state.installer.last_deployment.status == "UPDATE_ROLLBACK_COMPLETE"
 
 
 def test_prepare_installer_deployment_validates_injected_aws_context_account(

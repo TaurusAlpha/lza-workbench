@@ -77,4 +77,5 @@ def test_configuration_repository_is_independent_of_installer_options() -> None:
         "control_tower_enabled": True,
         "enable_diagnostics_pack": True,
         "anonymous_data": False,
+        "use_existing_config_repo": True,
     }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -197,19 +198,30 @@ def test_resolve_installer_template_applies_anonymous_data_setting(tmp_path: Pat
 
 
 def test_resolve_installer_template_honors_local_source(tmp_path: Path) -> None:
-    """A configured local stack template is used instead of the workspace cache."""
+    """Apply the anonymous-data setting to a copy of the configured local template."""
     workspace_dir = tmp_path / "local-source"
     workspace_dir.mkdir()
     template_path = workspace_dir / "custom.template"
-    template_path.write_text('{"Parameters": {}}', encoding="utf-8")
+    source = {
+        "Description": "Custom local installer",
+        "Mappings": {"Global": {"SendAnonymizedData": {"Data": "Yes"}}},
+    }
+    original = json.dumps(source)
+    template_path.write_text(original, encoding="utf-8")
     config = WorkspaceConfig(
         customer=CustomerConfig(name="Local", slug="local"),
         aws=AwsConfig(profile="default", region="us-east-1"),
     )
     config.installer.stack_template.source = "local"
     config.installer.stack_template.path = "custom.template"
+    config.installer.options.anonymous_data = False
 
-    assert resolve_installer_template(workspace_dir, config, dry_run=True) == template_path
+    resolved_path = resolve_installer_template(workspace_dir, config, dry_run=True)
+
+    assert resolved_path != template_path
+    assert template_path.read_text(encoding="utf-8") == original
+    source["Mappings"]["Global"]["SendAnonymizedData"]["Data"] = "No"
+    assert json.loads(resolved_path.read_text(encoding="utf-8")) == source
 
 
 def test_inspect_template_parameters_rejects_invalid_json(tmp_path: Path) -> None:
