@@ -10,6 +10,10 @@ Continue developing the local Web interface as the primary interactive experienc
 setup, configuration, deployment, status, and diagnostics. Keep the CLI for automation, debugging,
 SSH, and advanced use, with both interfaces reusing the same feature-owned behavior.
 
+The long-term home of this experience is the central frontend described in "Unified Web
+Interface and Local Job Execution"; until then the local Web GUI remains the interface for
+operations.
+
 ## Multi-User Operation
 
 Evolve beyond the current local single-user runtime toward authenticated multi-user operation.
@@ -66,3 +70,21 @@ actions.
 
 Evaluate the capabilities of the AWS-provided LZA MCP server before choosing an integration
 architecture. MCP is a possible implementation mechanism, not the goal itself.
+
+## Unified Web Interface and Local Job Execution
+
+Make the frontend served by the central server the primary interactive interface for all
+customers, and reduce Workbench to the CLI plus a local worker. Operations are requested in the
+web interface and executed on the engineer's machine by the Workbench worker using the engineer's
+AWS profile. The server does not hold AWS credentials and does not execute operations. The worker
+polls the server over outbound HTTPS and reports progress and results. The mapping from an
+installation to a local workspace and AWS profile stays in local configuration and is never sent
+to the server.
+
+The existing local Web GUI remains until its capabilities are available in the central interface,
+and is then retired. Migrate by capability, starting with read-only operations and finishing with
+destructive ones. The CLI remains fully usable without the server.
+
+The job protocol, confirmation of mutating and destructive operations, per-installation
+concurrency control, authentication and authorization, and the transition plan require separate
+design before becoming implementation work.

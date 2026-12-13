@@ -95,3 +95,22 @@ Optimize for code that is easy for a human to read, change, and debug.
 - Do not add docstrings that merely restate the symbol name.
 - If a concise purpose description exposes genuinely mixed or unrelated responsibilities, treat that as a code-structure concern rather than hiding it behind a longer docstring.
 - Treat module purpose docstrings as the canonical descriptions used for generated repository indexes and maps. Do not maintain duplicate purpose descriptions in nearby comments solely for indexing.
+
+## Repository map
+
+| Folder | What it is | Runs where |
+|---|---|---|
+| `workbench/` | The `lza` tool: CLI, the current local Web GUI (`interfaces/web`, to be replaced by `frontend/`), and the outbound snapshot channel (`interfaces/agent`). Talks to AWS with the engineer's profile. | Engineer's machine, not in Docker |
+| `backend/` | FastAPI + PostgreSQL. Keeps the installation registry: customers, installations, snapshots. No AWS access. | Docker (`server` container) |
+| `frontend/` | React + TypeScript page for the backend. Depends only on the backend's OpenAPI. | Built into the `server` image |
+| `deploy/` | Dockerfile and docker-compose for the `server` and PostgreSQL containers. | — |
+
+Rules:
+
+- Pick the folder by where the code runs, then by technology. Do not read other folders for a task.
+- `workbench/` and `backend/` never import each other. The only shared point is the snapshot
+  contract (two copies and one contract test; see docs/registry-contract.md). Do not deduplicate it.
+- Do not read generated or lock files: `frontend/src/api.generated.ts`,
+  `package-lock.json`, `uv.lock`, `node_modules/`, `dist/`.
+- After changing the backend API, regenerate frontend types with `npm run generate:api`.
+- Never run AWS-mutating commands during verification.
