@@ -52,10 +52,10 @@ workbench-test:
 	uv --directory workbench run pytest
 
 backend-lint:
-	uv --directory backend run --locked ruff check .
+	uv --directory backend run ruff check .
 
 backend-test:
-	uv --directory backend run --locked pytest
+	uv --directory backend run pytest
 
 frontend-typecheck:
 	npm --prefix frontend run typecheck
