@@ -109,7 +109,8 @@ def _resolve_repo_target(
     return None
 
 
-def observe_configuration_repository(
+# Keep repository-specific observation branches together until the status refactor.
+def observe_configuration_repository(  # noqa: C901
     *,
     target: CustomerEnvironmentTarget,
     factory: AwsClientFactory | None = None,

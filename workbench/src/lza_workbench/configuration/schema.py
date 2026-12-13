@@ -39,7 +39,7 @@ class ConfigurationRepositoryConfig(BaseModel):
                 fields_str = ", ".join(missing_fields)
                 raise ValueError(
                     f"Missing required CodeConnection parameter(s): [{fields_str}]. "
-                    "Run `lza config plan` to set up your repository configuration."
+                    "Edit `configuration.repository` in `lza-workspace.yaml`."
                 )
             self.branch = self.branch or "main"
 
