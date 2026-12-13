@@ -3,7 +3,7 @@
 	workbench-lint workbench-test backend-test frontend-build frontend-api server-up server-down
 
 REPOMIX_VERSION ?= 1.18.0
-COMPOSE_ENV := $(or $(wildcard deploy/.env),$(wildcard registry/.env),deploy/.env)
+COMPOSE_ENV := deploy/.env
 COMPOSE := docker compose --env-file ../$(COMPOSE_ENV)
 
 all: build

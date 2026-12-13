@@ -155,7 +155,6 @@ activemq-data/
 
 # Environments
 .env
-/registry/.env
 /deploy/.env
 .envrc
 .venv
