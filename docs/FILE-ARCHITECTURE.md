@@ -36,6 +36,8 @@ Engineer machine                                      Central deployment
 - **Server** is the Compose `server` container that runs the Backend and serves the built Frontend.
 - **Backend** is the central FastAPI application that implements the registry API.
 - **Frontend** is the central browser application for viewing installations and their published status.
+  Its **Observed changes** column shows a seven-day count. A `+` marks a lower bound. Open the
+  count for the installation's read-only history.
 - **Registry** is the Backend's current function of managing customers, installations, and snapshots.
 - **Workspace** is a local directory with configuration and state used to operate an LZA deployment.
 - **Customer** is the registry record that groups installations belonging to one customer.

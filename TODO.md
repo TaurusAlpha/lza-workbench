@@ -315,7 +315,7 @@ Planned work:
   cross-installation endpoint. Expose the full history retained in snapshots. Include installation
   ID, field, category, severity, previous and current values, snapshot references, observation
   time when available, and `actor: "unknown"`. Order the feed by the newer snapshot's receipt time.
-- [ ] Show a recent-changes indicator on the customer list (changes within the last 7 days) and a
+- [x] Show a recent-changes indicator on the customer list (changes within the last 7 days) and a
   read-only change list for each installation. Show previous and current values, observation time
   when available, and "Actor unknown". Keep the indicator separate from staleness and describe
   only what the snapshots show.

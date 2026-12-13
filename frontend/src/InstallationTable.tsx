@@ -4,6 +4,10 @@ import type { components } from './api.generated';
 
 type Installation = components['schemas']['InstallationListItem'];
 type CurrentView = Installation['current_view'];
+type ChangesPage = components['schemas']['ChangesPage'];
+type ObservedChange = components['schemas']['ObservedChange'];
+
+type RecentChanges = { count: number; warning: boolean };
 
 const resourceLabels = {
   installer_stack: 'Installer stack',
@@ -82,7 +86,91 @@ function LastObservation({ installation }: { installation: Installation }) {
   );
 }
 
-export function InstallationTable({ installations }: { installations: Installation[] }) {
+export function summarizeRecentChanges(page: ChangesPage) {
+  const byInstallation = new Map<string, RecentChanges>();
+  for (const change of page.items) {
+    const previous = byInstallation.get(change.installation_id);
+    byInstallation.set(change.installation_id, {
+      count: (previous?.count ?? 0) + 1,
+      warning: Boolean(previous?.warning || change.severity === 'WARNING'),
+    });
+  }
+  return { byInstallation, truncated: page.total > page.items.length };
+}
+
+export function RecentChangesCell({ installationId, recent, onOpen }: {
+  installationId: string;
+  recent: ReturnType<typeof summarizeRecentChanges> | undefined;
+  onOpen: () => void;
+}) {
+  const { count, warning } = recent?.byInstallation.get(installationId) ?? { count: 0, warning: false };
+  const description = !recent
+    ? 'Recent count unavailable'
+    : `${recent.truncated ? 'At least ' : ''}${count} changes in the last 7 days`;
+  return (
+    <Table.Td className={warning ? 'changes-warning' : undefined}>
+      <button type="button" className="changes-count" onClick={onOpen}
+        aria-label={`View observed changes for ${installationId}. ${description}${warning ? ', includes warnings' : ''}.`}>
+        <span className={count === 0 ? 'secondary' : undefined}>
+          {!recent ? '…' : recent.truncated ? `${count}+` : count || '—'}
+        </span>
+        {warning && <span className="changes-warning-label">Warning</span>}
+      </button>
+    </Table.Td>
+  );
+}
+
+export function ObservedChangesList({ changes }: { changes: ObservedChange[] }) {
+  if (!changes.length) return <p className="changes-empty">No observed changes</p>;
+  return (
+    <ol className="changes-list" aria-label="Changes, newest first">
+      {changes.map((change) => {
+        const warning = change.severity === 'WARNING';
+        const context = Object.entries(change.context ?? {}).filter(([, value]) => value != null);
+        return (
+          <li key={`${change.current_snapshot_id}:${change.field}`}>
+            <div className="change-heading">
+              <strong className="change-category">{change.category.replaceAll('_', ' ')}</strong>
+              <Badge variant={warning ? 'filled' : 'light'} color={warning ? 'orange' : 'gray'}>
+                {change.severity}
+              </Badge>
+            </div>
+            <code>{change.field}</code>
+            <p className="change-values">
+              <span>{change.previous_value}</span><span> → </span>
+              <strong>{change.current_value}</strong>
+            </p>
+            <dl className="change-details">
+              <div>
+                <dt>Seen</dt>
+                <dd><time dateTime={change.received_at} title={change.received_at}>{utcFormat.format(new Date(change.received_at))} UTC</time></dd>
+              </div>
+              {change.observed_at && (
+                <div>
+                  <dt>Observed</dt>
+                  <dd><time dateTime={change.observed_at} title={change.observed_at}>{utcFormat.format(new Date(change.observed_at))} UTC</time></dd>
+                </div>
+              )}
+              {context.map(([key, value]) => (
+                <div key={key}>
+                  <dt>{key.replaceAll('_', ' ')}</dt>
+                  <dd><code>{value}</code></dd>
+                </div>
+              ))}
+            </dl>
+            <span className="secondary">Actor unknown</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export function InstallationTable({ installations, changes, onOpenChanges }: {
+  installations: Installation[];
+  changes: ChangesPage | undefined;
+  onOpenChanges: (installation: Installation) => void;
+}) {
   const [customer, setCustomer] = useState('');
   const [status, setStatus] = useState('');
   const sorted = [...installations].sort((left, right) =>
@@ -92,6 +180,7 @@ export function InstallationTable({ installations }: { installations: Installati
   const rows = sorted.filter((item) =>
     (!customer || item.customer_id === customer) && (!status || item.status === status),
   );
+  const recent = changes && summarizeRecentChanges(changes);
   return (
     <section className="table-panel" aria-label="Installations">
       <div className="table-toolbar">
@@ -110,11 +199,12 @@ export function InstallationTable({ installations }: { installations: Installati
           <p>{installations.length ? 'Try a different customer or status.' : <>Register an installation using the instructions in the <a href="/registry/README.md">registry README</a>.</>}</p>
         </div>
       ) : (
-        <Table.ScrollContainer minWidth={1230} type="native">
+        <Table.ScrollContainer minWidth={1340} type="native">
           <Table verticalSpacing="md" horizontalSpacing="md">
             <Table.Thead><Table.Tr>
               {['Customer', 'Installation ID', 'Status', 'Management account', 'Home region', 'LZA versions',
                 ...Object.values(resourceLabels), 'Last observation'].map((label) => <Table.Th key={label} scope="col">{label}</Table.Th>)}
+              <Table.Th scope="col">Observed changes <span className="changes-window">Last 7 days</span></Table.Th>
             </Table.Tr></Table.Thead>
             <Table.Tbody>{rows.map((item) => {
               const view = item.current_view;
@@ -131,6 +221,7 @@ export function InstallationTable({ installations }: { installations: Installati
                   <Table.Td><Observation observation={view.configuration_pipeline} value={view.configuration_pipeline.value?.status} /></Table.Td>
                   <Table.Td><Observation observation={view.installer_pipeline} value={view.installer_pipeline.value?.status} /></Table.Td>
                   <Table.Td><LastObservation installation={item} /></Table.Td>
+                  <RecentChangesCell installationId={item.id} recent={recent} onOpen={() => onOpenChanges(item)} />
                 </Table.Tr>
               );
             })}</Table.Tbody>

@@ -91,6 +91,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/installations/{installation_id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Installation Changes */
+        get: operations["list_installation_changes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Changes */
+        get: operations["list_changes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/installations/{installation_id}/snapshots": {
         parameters: {
             query?: never;
@@ -146,6 +180,30 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        ChangeCategory: "version_change" | "stack_status_change" | "resource_absent" | "resource_reappeared" | "repository_change" | "pipeline_identity_change" | "pipeline_result_change";
+        /** ChangeContext */
+        ChangeContext: {
+            /** Previous Execution Id */
+            previous_execution_id?: string | null;
+            /** Current Execution Id */
+            current_execution_id?: string | null;
+            /** Previous Repository Type Snapshot Id */
+            previous_repository_type_snapshot_id?: number | null;
+            /** Previous Repository Location Snapshot Id */
+            previous_repository_location_snapshot_id?: number | null;
+        };
+        /** @enum {string} */
+        ChangeField: "installer_stack" | "configuration_repository" | "installer_pipeline" | "configuration_pipeline" | "configured_lza_version" | "deployed_lza_version" | "installer_stack.status" | "installer_pipeline.name" | "installer_pipeline.status" | "configuration_pipeline.name" | "configuration_pipeline.status";
+        /** @enum {string} */
+        ChangeSeverity: "INFO" | "WARNING";
+        /** ChangesPage */
+        ChangesPage: {
+            /** Items */
+            items: components["schemas"]["ObservedChange"][];
+            /** Total */
+            total: number;
+        };
         /** CustomerCreate */
         CustomerCreate: {
             id: components["schemas"]["RegistryId"];
@@ -257,6 +315,38 @@ export interface components {
          * @enum {string}
          */
         ObservationOutcome: "OBSERVED" | "ABSENT" | "ACCESS_DENIED" | "AUTH_UNAVAILABLE" | "COLLECTION_FAILED" | "NOT_COLLECTED";
+        /** ObservedChange */
+        ObservedChange: {
+            /** Installation Id */
+            installation_id: string;
+            /** Customer Id */
+            customer_id: string;
+            field: components["schemas"]["ChangeField"];
+            category: components["schemas"]["ChangeCategory"];
+            severity: components["schemas"]["ChangeSeverity"];
+            /** Previous Value */
+            previous_value: string;
+            /** Current Value */
+            current_value: string;
+            context?: components["schemas"]["ChangeContext"] | null;
+            /** Previous Snapshot Id */
+            previous_snapshot_id: number;
+            /** Current Snapshot Id */
+            current_snapshot_id: number;
+            /** Observed At */
+            observed_at: string | null;
+            /**
+             * Received At
+             * Format: date-time
+             */
+            received_at: string;
+            /**
+             * Actor
+             * @default unknown
+             * @constant
+             */
+            actor: "unknown";
+        };
         /** ObservedValue[PublishedConfigurationRepository] */
         ObservedValue_PublishedConfigurationRepository_: {
             value: components["schemas"]["PublishedConfigurationRepository"] | null;
@@ -716,6 +806,103 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_installation_changes: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                installation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangesPage"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_changes: {
+        parameters: {
+            query?: {
+                customer_id?: components["schemas"]["RegistryId"] | null;
+                installation_id?: components["schemas"]["RegistryId"] | null;
+                severity?: components["schemas"]["ChangeSeverity"] | null;
+                since?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangesPage"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
