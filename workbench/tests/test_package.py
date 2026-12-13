@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from importlib.util import resolve_name
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).parent.parent
@@ -59,22 +60,27 @@ def test_domain_and_infrastructure_modules_do_not_import_cli_presentation_framew
 
 
 def test_lower_layers_do_not_import_higher_layers() -> None:
-    """Enforce strict dependency layering: interfaces -> feature applications -> domain -> infrastructure."""
+    """Keep interfaces out of feature and infrastructure modules."""
     domain_and_infra_dirs = ("infrastructure", "configuration", "installer", "workspace", "pipeline", "status")
-    forbidden_for_domain = {"lza_workbench.interfaces"}
+    interface_package = "lza_workbench.interfaces"
 
     violations: list[tuple[str, int, str]] = []
 
     for directory in domain_and_infra_dirs:
         for path in (SOURCE_ROOT / directory).rglob("*.py"):
+            package = ".".join(path.parent.relative_to(SOURCE_ROOT.parent).parts)
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    for forbidden in forbidden_for_domain:
-                        if node.module == forbidden or node.module.startswith(f"{forbidden}."):
-                            violations.append(
-                                (str(path.relative_to(PROJECT_ROOT)), node.lineno, node.module)
-                            )
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    module = resolve_name("." * node.level + (node.module or ""), package)
+                    names = [f"{module}.{alias.name}" for alias in node.names]
+                else:
+                    continue
+                for name in names:
+                    if name == interface_package or name.startswith(f"{interface_package}."):
+                        violations.append((str(path.relative_to(PROJECT_ROOT)), node.lineno, name))
 
     assert not violations, f"Layering violations detected: {violations}"
 
@@ -112,29 +118,42 @@ def test_aws_adapters_do_not_import_workspace_or_features() -> None:
     assert not violations, f"AWS layer imports domain/workspace packages: {violations}"
 
 
-def test_no_direct_boto3_session_or_client_outside_factory() -> None:
-    """Verify no file in infrastructure/aws/ except session.py calls boto3.Session/client."""
-    aws_dir = SOURCE_ROOT / "infrastructure" / "aws"
-    forbidden_calls = []
+def _boto3_import_bindings(tree: ast.AST) -> dict[str, str]:
+    bindings = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                package = alias.name.partition(".")[0]
+                if package == "boto3":
+                    bindings[alias.asname or package] = alias.name if alias.asname else package
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            if node.module.partition(".")[0] == "boto3":
+                for alias in node.names:
+                    bindings[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return bindings
 
-    for path in aws_dir.glob("*.py"):
-        if path.name == "session.py":
+
+def test_no_direct_boto3_session_or_client_outside_factory() -> None:
+    factory_path = SOURCE_ROOT / "infrastructure" / "aws" / "session.py"
+    constructors = {"boto3.Session", "boto3.session.Session", "boto3.client", "boto3.resource"}
+    forbidden_calls: list[tuple[str, int, str]] = []
+
+    for path in sorted(SOURCE_ROOT.rglob("*.py")):
+        if path == factory_path:
             continue
 
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        bindings = _boto3_import_bindings(tree)
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-                    if node.func.value.id == "boto3" and node.func.attr in ("Session", "client"):
-                        forbidden_calls.append((path.name, node.lineno, f"boto3.{node.func.attr}"))
-                if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-                    if node.func.value.id == "session" and node.func.attr == "client":
-                        forbidden_calls.append((path.name, node.lineno, "session.client"))
+            if not isinstance(node, ast.Call):
+                continue
+            call = ast.unparse(node.func)
+            root, separator, attributes = call.partition(".")
+            qualified = f"{bindings.get(root, root)}{separator}{attributes}"
+            if qualified in constructors or call == "session.client":
+                forbidden_calls.append((str(path.relative_to(PROJECT_ROOT)), node.lineno, call))
 
-    assert not forbidden_calls, (
-        f"Direct boto3 session/client calls outside session.py: {forbidden_calls}"
-    )
-
+    assert not forbidden_calls, f"Direct boto3 construction outside the factory: {forbidden_calls}"
 
 
 def test_agent_does_not_import_other_interfaces_or_presentation_frameworks() -> None:
