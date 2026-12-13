@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from lza_workbench.workspace.uninstall.inventory import (
     resolve_target_accounts,
     sort_stacks_in_reverse_deployment_order,
@@ -518,14 +520,14 @@ def test_execute_uninstall_restart_preserves_retained_inventory_from_deleted_sta
     def delete_then_interrupt(*, client: object, stack_name: str) -> None:
         del client
         if stack_name == "AWSAccelerator-Stage2":
-            raise RuntimeError("Simulated process interruption")
+            raise KeyboardInterrupt("Simulated process interruption")
 
     with (
         patch(
             "lza_workbench.workspace.uninstall.executor.delete_cloudformation_stack",
             side_effect=delete_then_interrupt,
         ),
-        pytest.raises(RuntimeError, match="Simulated process interruption"),
+        pytest.raises(KeyboardInterrupt, match="Simulated process interruption"),
     ):
         execute_uninstall(
             target=target,
