@@ -7,6 +7,12 @@ Customer workspaces and deployment artifacts live outside this repository. The r
 the application, tests, bundled installer templates, starter LZA configuration, and workspace
 examples.
 
+## Repository components
+
+`workbench/` contains the local `lza` CLI, Local GUI, and snapshot publisher. `backend/` and
+`frontend/` form the central installation registry. `deploy/` runs it with PostgreSQL.
+See the [component map](docs/FILE-ARCHITECTURE.md) and the [registry setup guide](backend/README.md).
+
 ## Development Setup
 
 Run the commands in this section from the repository root.

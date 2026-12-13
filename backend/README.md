@@ -5,6 +5,12 @@ Open [http://127.0.0.1:8081](http://127.0.0.1:8081) for the customer installatio
 Paste `REGISTRY_ADMIN_TOKEN` to sign in. Reloading the page clears the token.
 Interactive API documentation is available at [http://127.0.0.1:8081/docs](http://127.0.0.1:8081/docs).
 
+## How this relates to the lza tool
+
+The `lza` tool runs AWS operations on the engineer's machine and sends observations to the
+registry through `lza registry publish`. The registry stores and displays those snapshots by
+customer and installation. See the [component map](../docs/FILE-ARCHITECTURE.md).
+
 ## Start locally
 
 From the repository root, run `make up`. The build generates a private `deploy/.env` with

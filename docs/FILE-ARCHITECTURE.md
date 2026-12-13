@@ -4,6 +4,45 @@ This is a short human-facing map of where project files belong and what they own
 tree is generated from the filesystem and the first line of each module purpose docstring by
 running `make file-architecture`.
 
+## Components and where they run
+
+```text
+Engineer machine                                      Central deployment
+  Workbench (lza CLI + Local GUI)                       Browser runs the Frontend
+    ├── Local workspace and AWS                          │ loads page and reads registry API
+    └── Agent channel ─── POST snapshot ─────────────► server container (FastAPI + static bundle)
+                                                         └── db container (PostgreSQL)
+```
+
+| | Workbench | Central server |
+| --- | --- | --- |
+| Purpose | Set up and operate the active LZA workspace. Publish observations on demand. | Register customers and installations. Store and display published observations. |
+| Backend | Local FastAPI in `workbench/src/lza_workbench/interfaces/web/` | Registry FastAPI in `backend/` |
+| Frontend | Bundled HTML, CSS, and JavaScript for the Local GUI | React, TypeScript, and Mantine in `frontend/`. The server serves the bundle and the browser runs it. |
+| AWS access | Uses the engineer's local AWS credentials for operations and observations. | Reads published observations from PostgreSQL. |
+| Auth | Local GUI has no application sign-in. Publishing uses the registry administrator bearer token. | All `/api/v1` routes require the administrator bearer token. |
+| Data store | `lza-workspace.yaml`, `.lza/state.json`, and local workspace files | PostgreSQL in the separate `db` container, backed by a named volume |
+| Default host port | Local GUI at `127.0.0.1:8000` | Server at `127.0.0.1:8081`, PostgreSQL at `127.0.0.1:5433` |
+| Start | Run `lza ui` for the Local GUI or invoke a CLI command. | Run `make server-up` at the repository root. |
+
+## Glossary
+
+- **Workbench** is the executor on the engineer's machine, the agent in the architecture.
+- **Agent channel** is Workbench's outbound snapshot publication path in `interfaces/agent`. It
+  runs inside `lza registry publish`.
+- **Local GUI** is the browser interface inside Workbench for current workspace operations. Keep it
+  in maintenance mode until the Frontend takes over those operations under
+  [Unified Web Interface and Local Job Execution](../ROADMAP.md#unified-web-interface-and-local-job-execution).
+- **Server** is the Compose `server` container that runs the Backend and serves the built Frontend.
+- **Backend** is the central FastAPI application that implements the registry API.
+- **Frontend** is the central browser application for viewing installations and their published status.
+- **Registry** is the Backend's current function of managing customers, installations, and snapshots.
+- **Workspace** is a local directory with configuration and state used to operate an LZA deployment.
+- **Customer** is the registry record that groups installations belonging to one customer.
+- **Installation** is the registry record for one LZA deployment under a customer. Multiple
+  workspaces can link to it, and a fresh deployment after uninstall gets a new record.
+- **Snapshot** is one versioned publication of observed installation status, stored with its receipt time.
+
 ## Repository Overview
 
 ```text
@@ -24,7 +63,9 @@ workbench/                # Workbench Python project, packaged resources, and te
 ## Application Source
 
 Package and module descriptions below come from their purpose docstrings. `__init__.py` files and
-individual static or packaged resource files are omitted to keep the map compact.
+individual static or packaged resource files are omitted to keep the map compact. The tree covers
+the Python application packages. See [Frontend source](../frontend/src/) for the browser
+application and [Alembic revisions](../backend/migrations/versions/) for the database migrations.
 
 <!-- BEGIN GENERATED APPLICATION TREE -->
 ```text
@@ -200,10 +241,10 @@ WorkspaceState (.lza/state.json)
 
 ## Unified Status Snapshot
 
-Both interfaces consume the same observed workspace status while owning their own presentation:
+The CLI, Local GUI, and Agent channel consume the same observed workspace status.
 
 ```text
-WorkspaceContext + AWS context
+Workspace context or explicit environment target + AWS context
               │
               ▼
        WorkspaceObserver (status/observer.py)
@@ -216,5 +257,12 @@ WorkspaceContext + AWS context
        └── overall health
               │
               ├── CLI renderer (interfaces/cli/status.py)
-              └── Web response (interfaces/web/status.py)
+              ├── Local GUI response (interfaces/web/status.py)
+              └── Agent channel (interfaces/agent/publication.py)
+                    └── Publication projection → Registry snapshot endpoint
 ```
+
+Workbench owns the publication schema and the Backend owns its intake schema. Keeping both
+copies lets each application validate the wire format independently. At runtime they exchange
+JSON through the snapshot endpoint. The contract test is the only code that imports both models.
+See the [Registry snapshot contract](registry-contract.md).
