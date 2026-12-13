@@ -158,7 +158,7 @@ def get_installation(
 
 @router.get(
     "/installations/{installation_id}/changes",
-    operation_id="list_installation_changes",
+    operation_id="listInstallationChanges",
     responses=not_found,
 )
 def list_installation_changes(
@@ -171,7 +171,7 @@ def list_installation_changes(
     return read_changes_page(session, installation_id=installation_id, limit=limit, offset=offset)
 
 
-@router.get("/changes", operation_id="list_changes")
+@router.get("/changes", operation_id="listChanges")
 def list_changes(
     session: RegistrySession,
     customer_id: RegistryId | None = None,

@@ -6,8 +6,8 @@ import { InstallationTable, ObservedChangesList } from './InstallationTable';
 import type { operations, paths } from './api.generated';
 
 type Installations = paths['/api/v1/installations']['get']['responses'][200]['content']['application/json'];
-type RecentChanges = operations['list_changes']['responses'][200]['content']['application/json'];
-type InstallationChanges = operations['list_installation_changes']['responses'][200]['content']['application/json'];
+type RecentChanges = operations['listChanges']['responses'][200]['content']['application/json'];
+type InstallationChanges = operations['listInstallationChanges']['responses'][200]['content']['application/json'];
 
 const RECENT_CHANGES_WINDOW = 7 * 24 * 60 * 60 * 1000;
 const CHANGE_PAGE_SIZE = 50;

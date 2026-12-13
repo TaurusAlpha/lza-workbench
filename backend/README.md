@@ -125,8 +125,9 @@ An installation is stale before its first publication or when the last receipt r
 
 ## Observed changes
 
-Use `GET /api/v1/installations/{installation_id}/changes` for one installation or
-`GET /api/v1/changes` for the registry-wide feed. Both accept `limit` and `offset`.
+Use `GET /api/v1/installations/{installation_id}/changes` (`listInstallationChanges` in OpenAPI)
+for one installation or `GET /api/v1/changes` (`listChanges`) for the registry-wide feed.
+Both accept `limit` and `offset`.
 The registry-wide feed also accepts `customer_id`, `installation_id`, `severity`, and
 `since` (a timezone-aware timestamp compared with the snapshot receipt time).
 

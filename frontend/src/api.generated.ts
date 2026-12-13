@@ -99,7 +99,7 @@ export interface paths {
             cookie?: never;
         };
         /** List Installation Changes */
-        get: operations["list_installation_changes"];
+        get: operations["listInstallationChanges"];
         put?: never;
         post?: never;
         delete?: never;
@@ -116,7 +116,7 @@ export interface paths {
             cookie?: never;
         };
         /** List Changes */
-        get: operations["list_changes"];
+        get: operations["listChanges"];
         put?: never;
         post?: never;
         delete?: never;
@@ -824,7 +824,7 @@ export interface operations {
             };
         };
     };
-    list_installation_changes: {
+    listInstallationChanges: {
         parameters: {
             query?: {
                 limit?: number;
@@ -876,7 +876,7 @@ export interface operations {
             };
         };
     };
-    list_changes: {
+    listChanges: {
         parameters: {
             query?: {
                 customer_id?: components["schemas"]["RegistryId"] | null;
