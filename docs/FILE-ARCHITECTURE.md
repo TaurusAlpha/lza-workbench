@@ -30,9 +30,9 @@ Engineer machine                                      Central deployment
 - **Workbench** is the executor on the engineer's machine, the agent in the architecture.
 - **Agent channel** is Workbench's outbound snapshot publication path in `interfaces/agent`. It
   runs inside `lza registry publish`.
-- **Local GUI** is the browser interface inside Workbench for current workspace operations. Keep it
-  in maintenance mode until the Frontend takes over those operations under
-  [Unified Web Interface and Local Job Execution](../ROADMAP.md#unified-web-interface-and-local-job-execution).
+- **Local GUI** is the page inside Workbench; the current interface for operations. Keep it working and
+  fix defects; do not start new Web-only features without discussion, because the "Unified Web
+  Interface and Local Job Execution" direction in ROADMAP.md may replace it.
 - **Server** is the Compose `server` container that runs the Backend and serves the built Frontend.
 - **Backend** is the central FastAPI application that implements the registry API.
 - **Frontend** is the central browser application for viewing installations and their published status.

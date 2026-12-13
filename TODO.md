@@ -238,6 +238,10 @@ Show detailed configuration repository status, remote source existence/accessibi
 
 The local Web GUI is the primary planned interactive interface.
 
+Note: new Web GUI capabilities are on hold pending the "Unified Web Interface and Local Job
+Execution" direction in ROADMAP.md. Fix defects and keep existing behavior; do not start new
+Web-only features without discussion.
+
 Planned work:
 
 - [ ] Add a Web action that shows the installer plan, obtains explicit confirmation, and then

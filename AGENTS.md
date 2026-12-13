@@ -102,7 +102,7 @@ Optimize for code that is easy for a human to read, change, and debug.
 |---|---|---|
 | `workbench/` | The `lza` tool: CLI, the current local Web GUI (`interfaces/web`, to be replaced by `frontend/`), and the outbound snapshot channel (`interfaces/agent`). Talks to AWS with the engineer's profile. | Engineer's machine, not in Docker |
 | `backend/` | FastAPI + PostgreSQL. Keeps the installation registry: customers, installations, snapshots. No AWS access. | Docker (`server` container) |
-| `frontend/` | React + TypeScript page for the backend. Depends only on the backend's OpenAPI. | Built into the `server` image |
+| `frontend/` | React + TypeScript page for the backend. Calls the backend's HTTP API at runtime; its TypeScript types are generated from the backend's OpenAPI. | Built into the `server` image |
 | `deploy/` | Dockerfile and docker-compose for the `server` and PostgreSQL containers. | — |
 
 Rules:
