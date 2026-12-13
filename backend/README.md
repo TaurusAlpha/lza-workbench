@@ -139,6 +139,11 @@ curl --fail-with-body \
 Changes are detected only when a snapshot is published, so detection is as fresh as the last
 `lza registry publish`.
 
+**Demo data for Observed Changes.** With the local registry running and `REGISTRY_ADMIN_TOKEN`
+exported, run `uv --directory backend run python scripts/demo_changes.py` from the repository root.
+Pass `--close` to close the demo installation. The history is append-only, so closed demo
+installations remain listed as `CLOSED`. Filter **Installation lifecycle** to `ACTIVE` to hide them.
+
 ## Run checks
 
 With the Compose database running, load `deploy/.env` as above and run from `backend/`:
