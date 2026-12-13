@@ -10,18 +10,18 @@
     "copyToClipboard": false,
     "patterns": [
       {
-        "pattern": "src/lza_workbench/**/schemas/**",
+        "pattern": "workbench/src/lza_workbench/**/schemas/**",
         "directoryStructureOnly": true
       }
     ]
   },
-  "include": ["src/lza_workbench/**", "registry/src/lza_registry/**"],
+  "include": ["workbench/src/lza_workbench/**", "backend/src/lza_registry/**"],
   "ignore": {
     "useGitignore": true,
     "useDefaultPatterns": true,
     "customPatterns": [
-      "tests/**",
-      "src/lza_workbench/resources/**",
+      "workbench/tests/**",
+      "workbench/src/lza_workbench/resources/**",
       "resources/**",
       "customers/**",
       "**/customers/**",

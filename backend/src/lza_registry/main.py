@@ -44,7 +44,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="LZA Registry", lifespan=lifespan)
 app.include_router(router)
 registry_root = Path(os.environ.get("REGISTRY_WEB_ROOT", Path(__file__).resolve().parents[2]))
-web_dist = registry_root / "web" / "dist"
+web_dist = registry_root.parent / "frontend" / "dist"
 if (web_dist / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=web_dist / "assets"), name="web-assets")
 

@@ -228,7 +228,7 @@ Detailed feature specifications should not be duplicated in `PROJECT.md`.
 - Real execution through the affected interface and declarative workspace outcomes are the primary sources of truth for behavior.
 - Automated tests are supporting regression tools, not feature design drivers.
 - Production code must never be compromised or complicated (e.g. via mock hooks, test callbacks, or artificial indirection) solely to satisfy tests.
-- Static architectural tests (`tests/test_package.py`) enforce layer boundaries and import rules without mocking.
+- Static architectural tests (`workbench/tests/test_package.py`) enforce layer boundaries and import rules without mocking.
 - Heavy unit testing of external integrations (AWS, Git subprocesses) is discouraged in favor of focused contract checks and manual/smoke execution through the affected interface.
 
 ## Architectural Change Rule

@@ -7,11 +7,11 @@ Interactive API documentation is available at [http://127.0.0.1:8081/docs](http:
 
 ## Start locally
 
-From the repository root, run `make up`. The build generates a private `registry/.env` with
+From the repository root, run `make up`. The build generates a private `deploy/.env` with
 random local credentials if the file is missing. Use `make down` to stop the stack and retain
 its data.
 
-To run Compose directly from this directory, copy `.env.example` to `.env` if needed and fill in
+To run Compose directly from `deploy/`, copy `.env.example` to `.env` if needed and fill in
 `POSTGRES_PASSWORD` and `REGISTRY_ADMIN_TOKEN`. Run `openssl rand -hex 24` separately for each
 value. Keep `.env` private and outside version control.
 
@@ -40,7 +40,7 @@ uv run uvicorn lza_registry.main:app --host 127.0.0.1 --port 8081
 
 ## Develop the customer list
 
-Start the registry, then run from `registry/web` with Node.js 22 and npm:
+Start the server, then run from `frontend/` with Node.js 22 and npm:
 
 ```sh
 npm ci
@@ -59,13 +59,13 @@ npm test
 npm run build
 ```
 
-Compose builds the Vite bundle into the registry image. FastAPI serves the page and API on
-the same origin. When running FastAPI directly from `registry/`, build the bundle first to serve
+Compose builds the Vite bundle into the `lza-server` image. FastAPI serves the page and API on
+the same origin. When running FastAPI directly from `backend/`, build the bundle first to serve
 the page at `/`.
 
 ## Register a customer and installation
 
-Load your local `.env` in the current shell with `. ./.env`, then run:
+From `backend/`, load the deployment environment with `. ../deploy/.env`, then run:
 
 ```sh
 curl --fail-with-body http://127.0.0.1:8081/api/v1/customers \
@@ -119,7 +119,7 @@ An installation is stale before its first publication or when the last receipt r
 
 ## Run checks
 
-With the Compose database running, load `.env` as above and run:
+With the Compose database running, load `deploy/.env` as above and run from `backend/`:
 
 ```sh
 uv run --locked ruff check .

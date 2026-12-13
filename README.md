@@ -9,6 +9,8 @@ examples.
 
 ## Development Setup
 
+Run the commands in this section from the repository root.
+
 Use `make` to build the Workbench Python distributions and the registry container image.
 Use `make docs` to regenerate the architecture document and the repository map.
 Use `make up` to build and start the local registry, then open
@@ -17,19 +19,19 @@ Use `make up` to build and start the local registry, then open
 Install the project and development dependencies:
 
 ```bash
-uv sync --group dev
+uv --directory workbench sync --group dev
 ```
 
 Run the CLI directly from the checkout:
 
 ```bash
-uv run lza --help
+uv --directory workbench run lza --help
 ```
 
 Install the current checkout as a local command for use from customer workspace directories:
 
 ```bash
-uv tool install --reinstall .
+uv tool install --reinstall ./workbench
 ```
 
 If `lza` is not found, add the uv tool directory to the shell path:
@@ -43,9 +45,9 @@ Reinstall the tool after source changes when testing the latest checkout.
 Useful development checks:
 
 ```bash
-uv run ruff check .
-uv run pytest tests/test_package.py
-# uv run pytest  # Full suite when needed
+uv --directory workbench run ruff check .
+uv --directory workbench run pytest tests/test_package.py
+# uv --directory workbench run pytest  # Full suite when needed
 ```
 
 ## Start a New Workspace
@@ -193,7 +195,7 @@ a different account.
 
 ## Publishing to the Registry
 
-Use the [standalone registry](registry/README.md) to register a customer and installation, then
+Use the [standalone registry](backend/README.md) to register a customer and installation, then
 add their IDs and the registry URL to `lza-workspace.yaml`.
 
 ```yaml

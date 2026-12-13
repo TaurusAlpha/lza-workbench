@@ -20,7 +20,7 @@ boundaries require separate design before becoming implementation work.
 ## Central Customer and Installation Registry
 
 Add a central company registry for customers and LZA installations as a separate component in the
-top-level `registry/` directory. Use FastAPI and PostgreSQL and run the service locally with Docker
+top-level `backend/` directory. Use FastAPI and PostgreSQL and run the service locally with Docker
 Compose. Run the service independently of `lza`.
 
 Keep all AWS operations and credentials on the engineer's machine. Workbench uses the engineer's

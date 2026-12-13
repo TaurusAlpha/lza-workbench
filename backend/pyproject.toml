@@ -26,7 +26,7 @@ dev = [
 ]
 
 [tool.uv.sources]
-lza-workbench = { path = ".." }
+lza-workbench = { path = "../workbench" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -259,7 +259,7 @@ Planned work:
 
 - [x] Define the versioned publication snapshot schema in `lza_workbench.status.publication`.
   Keep the schema independent of interface, AWS, and workspace runtime types so the agent and
-  `registry/` can use it for validation. Define an allowlisted projection of
+  `backend/` can use it for validation. Define an allowlisted projection of
   `CustomerEnvironmentTarget` and the typed status summaries with customer ID, installation ID,
   management account, home region, installer stack name, ID, and status, separate configured and
   deployed LZA versions, normalized configuration repository metadata, latest pipeline result,
@@ -280,7 +280,7 @@ Planned work:
   `POST /api/v1/installations/{installation_id}/snapshots`. Treat 2xx as accepted, 401/403 as
   access denied, 404 as unregistered, 409/422 as rejected with service detail, and 5xx or
   transport failures as unavailable. Rerun manually after resolving the error.
-- [x] Scaffold the FastAPI service in `registry/` and run it locally with PostgreSQL using Docker
+- [x] Scaffold the FastAPI service in `backend/` and run it locally with PostgreSQL using Docker
   Compose. Store customers and installations.
 - [x] Add append-only snapshot storage to the registry.
 - [x] Accept snapshots for registered installations and expose the latest observed values through

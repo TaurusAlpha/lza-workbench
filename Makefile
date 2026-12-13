@@ -1,27 +1,46 @@
-.PHONY: all build workbench-build registry-build up down docs repo-map file-architecture
+.PHONY: all build workbench-build registry-build up down docs repo-map file-architecture \
+	workbench-lint workbench-test backend-test frontend-build server-up server-down
 
 REPOMIX_VERSION ?= 1.18.0
+COMPOSE_ENV := $(or $(wildcard deploy/.env),$(wildcard registry/.env),deploy/.env)
+COMPOSE := docker compose --env-file ../$(COMPOSE_ENV)
 
 all: build
 
 build: workbench-build registry-build
 
 workbench-build:
-	uv build
+	uv --directory workbench build
 
-registry-build: registry/.env
-	cd registry && docker compose build
+registry-build: $(COMPOSE_ENV)
+	cd deploy && $(COMPOSE) build
 
-registry/.env:
+deploy/.env:
 	@set -euC; umask 077; \
 		password=$$(openssl rand -hex 24); token=$$(openssl rand -hex 24); \
 		printf 'POSTGRES_PASSWORD=%s\nREGISTRY_ADMIN_TOKEN=%s\n' "$$password" "$$token" > "$@"
 
-up: build
-	cd registry && docker compose up --no-build --wait
+up: workbench-build server-up
 
-down:
-	cd registry && docker compose down
+down: server-down
+
+server-up: registry-build
+	cd deploy && $(COMPOSE) up --no-build --wait
+
+server-down:
+	cd deploy && $(COMPOSE) down
+
+workbench-lint:
+	uv --directory workbench run ruff check .
+
+workbench-test:
+	uv --directory workbench run pytest
+
+backend-test:
+	uv --directory backend run --locked pytest
+
+frontend-build:
+	cd frontend && npm run build
 
 # LLM-facing repository map: generated on demand and gitignored to avoid commit churn
 repo-map:

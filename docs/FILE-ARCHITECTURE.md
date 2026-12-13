@@ -13,12 +13,12 @@ PROJECT.md                # Product scope, architecture, and durable project dec
 TODO.md                   # Command inventory and accepted technical implementation work
 ROADMAP.md                # Product directions that require discussion before implementation
 Makefile                  # Build, local deployment, and documentation entry points
-pyproject.toml            # Python package, dependencies, tools, and command entry point
 docs/                     # Human-facing architecture and manual review guidance
-registry/                 # Standalone registry service and PostgreSQL deployment
+backend/                  # Registry API, migrations, and backend tests
+frontend/                 # Registry frontend source and tests
+deploy/                   # Dockerfile, PostgreSQL and server Compose configuration, and environment example
 scripts/                  # Repository maintenance and documentation generators
-src/lza_workbench/        # Application source and packaged resources
-tests/                    # Automated behavior and architecture checks
+workbench/                # Workbench Python project, packaged resources, and tests
 ```
 
 ## Application Source
@@ -28,7 +28,7 @@ individual static or packaged resource files are omitted to keep the map compact
 
 <!-- BEGIN GENERATED APPLICATION TREE -->
 ```text
-src/lza_workbench/                                            # LZA Workbench package metadata.
+workbench/src/lza_workbench/                                  # LZA Workbench package metadata.
 ├── configuration/                                            # Configuration feature package.
 │   ├── inspection/                                           # Remote repository and pipeline inspection for LZA configuration.
 │   │   ├── models.py                                         # Structured observation and status models for LZA configuration.
@@ -159,7 +159,7 @@ src/lza_workbench/                                            # LZA Workbench pa
 │   └── target_verification.py                                # Verify an AWS execution context against the configured customer target.
 └── errors.py                                                 # Common exception types for LZA Workbench.
 
-registry/src/lza_registry/                                    # Central service for registering LZA customers and installations.
+backend/src/lza_registry/                                     # Central service for registering LZA customers and installations.
 ├── api.py                                                    # Administrator endpoints for registry lifecycle, snapshot intake, and status views.
 ├── auth.py                                                   # Administrator bearer-token configuration and authentication.
 ├── db.py                                                     # PostgreSQL connection and request-scoped sessions.

@@ -39,7 +39,7 @@ dev = [
 ]
 
 [tool.uv.sources]
-lza-registry = { path = "registry", editable = true }
+lza-registry = { path = "../backend", editable = true }
 
 [tool.ruff]
 line-length = 100

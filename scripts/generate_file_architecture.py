@@ -6,8 +6,8 @@ import ast
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-SOURCE_ROOT = PROJECT_ROOT / "src" / "lza_workbench"
-REGISTRY_ROOT = PROJECT_ROOT / "registry" / "src" / "lza_registry"
+SOURCE_ROOT = PROJECT_ROOT / "workbench" / "src" / "lza_workbench"
+REGISTRY_ROOT = PROJECT_ROOT / "backend" / "src" / "lza_registry"
 DOCUMENT_PATH = PROJECT_ROOT / "docs" / "FILE-ARCHITECTURE.md"
 BEGIN_MARKER = "<!-- BEGIN GENERATED APPLICATION TREE -->"
 END_MARKER = "<!-- END GENERATED APPLICATION TREE -->"
