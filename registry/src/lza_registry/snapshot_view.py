@@ -9,7 +9,7 @@ from sqlalchemy.sql import SQLColumnExpression
 from sqlalchemy.sql.selectable import ScalarSelect
 
 from lza_registry.models import Customer, Installation, InstallationStatus, Snapshot
-from lza_registry.schemas import InstallationResponse, RegistryId
+from lza_registry.schemas import InstallationResponse, ManagementAccountId, RegistryId, RequiredText
 from lza_registry.snapshot_schema import (
     ObservationOutcome,
     PublishedConfigurationRepository,
@@ -48,6 +48,8 @@ class InstallationListItem(InstallationFreshness):
     id: RegistryId
     customer_id: RegistryId
     status: InstallationStatus
+    expected_management_account_id: ManagementAccountId
+    expected_home_region: RequiredText
 
 
 class InstallationDetail(InstallationResponse, InstallationFreshness):

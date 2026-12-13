@@ -1,8 +1,9 @@
 # LZA Registry
 
 The registry is a standalone FastAPI service for registering LZA customers and installations.
-Open [http://127.0.0.1:8081](http://127.0.0.1:8081) to use the interactive API documentation.
-Select **Authorize** and paste the value of `REGISTRY_ADMIN_TOKEN` to make registry requests.
+Open [http://127.0.0.1:8081](http://127.0.0.1:8081) for the customer installation list.
+Paste `REGISTRY_ADMIN_TOKEN` to sign in. Reloading the page clears the token.
+Interactive API documentation is available at [http://127.0.0.1:8081/docs](http://127.0.0.1:8081/docs).
 
 ## Start locally
 
@@ -36,6 +37,31 @@ uv sync --locked
 uv run alembic upgrade head
 uv run uvicorn lza_registry.main:app --host 127.0.0.1 --port 8081
 ```
+
+## Develop the customer list
+
+Start the registry, then run from `registry/web` with Node.js 22 and npm:
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the URL printed by Vite. It proxies API and registry guide requests to
+`http://127.0.0.1:8081`. Set `REGISTRY_API_URL` before starting Vite to use a different local port.
+After changing the API, regenerate the frontend types from the running registry:
+
+```sh
+npm run generate:api -- http://127.0.0.1:8081/openapi.json
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+Compose builds the Vite bundle into the registry image. FastAPI serves the page and API on
+the same origin. When running FastAPI directly from `registry/`, build the bundle first to serve
+the page at `/`.
 
 ## Register a customer and installation
 

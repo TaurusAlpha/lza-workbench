@@ -138,6 +138,8 @@ def list_installations(
             id=installation.id,
             customer_id=installation.customer_id,
             status=installation.status,
+            expected_management_account_id=installation.expected_management_account_id,
+            expected_home_region=installation.expected_home_region,
             **freshness.model_dump(),
         )
         for installation, freshness in installation_views(

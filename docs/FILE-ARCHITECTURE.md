@@ -163,7 +163,7 @@ registry/src/lza_registry/                                    # Central service 
 ├── api.py                                                    # Administrator endpoints for registry lifecycle, snapshot intake, and status views.
 ├── auth.py                                                   # Administrator bearer-token configuration and authentication.
 ├── db.py                                                     # PostgreSQL connection and request-scoped sessions.
-├── main.py                                                   # FastAPI startup, request validation errors, and liveness for the registry.
+├── main.py                                                   # FastAPI startup, validation errors, liveness, and web serving for the registry.
 ├── models.py                                                 # Customer, installation, and snapshot records persisted in PostgreSQL.
 ├── schemas.py                                                # Typed API contracts for registry registration, lookup, and health.
 ├── snapshot_schema.py                                        # Versioned wire contract for snapshots published to the registry.

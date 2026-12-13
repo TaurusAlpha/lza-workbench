@@ -1,14 +1,16 @@
-"""FastAPI startup, request validation errors, and liveness for the registry."""
+"""FastAPI startup, validation errors, liveness, and web serving for the registry."""
 
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from lza_registry.api import router
 from lza_registry.auth import load_admin_token
@@ -41,6 +43,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="LZA Registry", lifespan=lifespan)
 app.include_router(router)
+registry_root = Path(os.environ.get("REGISTRY_WEB_ROOT", Path(__file__).resolve().parents[2]))
+web_dist = registry_root / "web" / "dist"
+if (web_dist / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=web_dist / "assets"), name="web-assets")
 
 
 @app.exception_handler(RequestValidationError)
@@ -58,9 +64,17 @@ async def handle_request_validation(request: Request, exc: RequestValidationErro
     return JSONResponse(status_code=422, content={"detail": "; ".join(errors)})
 
 
-@app.get("/", include_in_schema=False)
-def registry_home() -> RedirectResponse:
+@app.get("/", include_in_schema=False, response_model=None)
+def registry_home() -> FileResponse | RedirectResponse:
+    index = web_dist / "index.html"
+    if index.is_file():
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
     return RedirectResponse("docs")
+
+
+@app.get("/registry/README.md", include_in_schema=False)
+def registry_readme() -> FileResponse:
+    return FileResponse(registry_root / "README.md", media_type="text/plain")
 
 
 @app.get("/healthz", operation_id="getHealth")

@@ -356,7 +356,7 @@ wheels = [
 
 [[package]]
 name = "lza-registry"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "registry" }
 dependencies = [
     { name = "alembic" },
@@ -387,7 +387,7 @@ dev = [
 
 [[package]]
 name = "lza-workbench"
-version = "0.43.0"
+version = "0.44.0"
 source = { editable = "." }
 dependencies = [
     { name = "boto3" },

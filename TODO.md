@@ -288,7 +288,7 @@ Planned work:
   value, report its age and latest outcome, and mark it stale.
 - [x] Let the administrator register customers and installations. Support pre-enrollment of
   existing installations before their first snapshot is published.
-- [ ] Build the customer list page with React, TypeScript, and Vite. Show each installation's status,
+- [x] Build the customer list page with React, TypeScript, and Vite. Show each installation's status,
   configured and deployed LZA versions, last pipeline result, and observation time.
 
 ## Workspace Configuration
