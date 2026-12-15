@@ -378,3 +378,11 @@ AllowIncompleteDiscovery = Annotated[
     ),
 ]
 
+PlanDigest = Annotated[
+    str | None,
+    typer.Option(
+        "--plan-digest",
+        help="Expected SHA-256 plan digest from a prior preview; abort if the derived plan differs.",
+    ),
+]
+

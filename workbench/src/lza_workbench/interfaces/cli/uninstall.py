@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -39,7 +41,9 @@ from lza_workbench.workspace.uninstall.models import (
     UninstallPlan,
     UninstallProgress,
     UninstallTarget,
+    canonical_plan_sets,
     compute_uninstall_plan_digest,
+    diff_canonical_plan_sets,
 )
 from lza_workbench.workspace.uninstall.retained import (
     delete_selected_retained_resources,
@@ -56,7 +60,7 @@ def _render_inventory(
     """Render a tabular overview of discovered stacks and resources."""
     console.print()
     if plan_digest:
-        print_kv("Plan Digest", plan_digest)
+        console.print(f"[bold]Plan Digest:[/bold] {plan_digest}", soft_wrap=True)
     if plan.discovery_findings:
         console.print()
         console.print(
@@ -271,6 +275,58 @@ def _render_final_summary(progress: UninstallProgress, context: WorkspaceContext
     print_kv("Workspace State", context.state_file)
 
 
+def _plan_cache_path(digest: str) -> Path | None:
+    if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+        return None
+    return Path(tempfile.gettempdir()) / "lza-workbench-uninstall-plans" / f"{digest}.json"
+
+
+def _cache_preview_plan_sets(digest: str, canonical: dict[str, object]) -> None:
+    cache_path = _plan_cache_path(digest)
+    if cache_path is None:
+        return
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps(canonical, sort_keys=True), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _load_cached_plan_sets(digest: str) -> dict[str, object] | None:
+    cache_path = _plan_cache_path(digest)
+    if cache_path is None or not cache_path.is_file():
+        return None
+    try:
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _format_digest_mismatch_message(
+    *,
+    expected_digest: str,
+    derived_digest: str,
+    plan: UninstallPlan,
+    options: UninstallOptions,
+) -> str:
+    diff_summary = ""
+    cached_prev = _load_cached_plan_sets(expected_digest)
+    if cached_prev is not None:
+        diff = diff_canonical_plan_sets(cached_prev, canonical_plan_sets(plan, options))
+        parts: list[str] = []
+        if diff["added"]:
+            parts.append(f"added: {', '.join(diff['added'])}")
+        if diff["removed"]:
+            parts.append(f"removed: {', '.join(diff['removed'])}")
+        if parts:
+            diff_summary = f" Differences: {'; '.join(parts)}."
+    return (
+        f"Uninstall plan digest mismatch: expected '{expected_digest}', "
+        f"derived '{derived_digest}'.{diff_summary}"
+    )
+
+
 def uninstall_command(
     workspace_dir: Path | None = None,
     regions: params.UninstallRegions = None,
@@ -283,6 +339,7 @@ def uninstall_command(
     skip_installer: params.SkipInstaller = False,
     skip_pipeline: params.SkipPipeline = False,
     allow_incomplete_discovery: params.AllowIncompleteDiscovery = False,
+    plan_digest: params.PlanDigest = None,
     dry_run: params.DryRun = False,
     force: params.Force = False,
     interactive: bool = True,
@@ -332,14 +389,40 @@ def uninstall_command(
         execution_context=execution_context,
         options=options,
     )
-    plan_digest = compute_uninstall_plan_digest(plan, options)
+    derived_digest = compute_uninstall_plan_digest(plan, options)
+    _cache_preview_plan_sets(derived_digest, canonical_plan_sets(plan, options))
 
-    _render_inventory(plan, options, plan_digest=plan_digest)
+    _render_inventory(plan, options, plan_digest=derived_digest)
+
+    expected_digest = (plan_digest or "").strip().lower() or None
 
     if options.dry_run:
         print_dry_run_header("lza uninstall")
         console.print("[dim]Dry run complete. No AWS resources or configuration files were changed.[/dim]")
+        if expected_digest is not None:
+            if derived_digest != expected_digest:
+                raise LzaError(
+                    _format_digest_mismatch_message(
+                        expected_digest=expected_digest,
+                        derived_digest=derived_digest,
+                        plan=plan,
+                        options=options,
+                    )
+                )
+            print_success(f"Plan digest matches ({derived_digest}).")
         return
+
+    if expected_digest is not None:
+        if derived_digest != expected_digest:
+            raise LzaError(
+                _format_digest_mismatch_message(
+                    expected_digest=expected_digest,
+                    derived_digest=derived_digest,
+                    plan=plan,
+                    options=options,
+                )
+            )
+        print_success(f"Plan digest matches ({derived_digest}).")
 
     if plan.discovery_findings and not options.allow_incomplete_discovery:
         raise LzaError(
@@ -372,7 +455,7 @@ def uninstall_command(
         execution_context=execution_context,
         plan=plan,
         options=options,
-        expected_plan_digest=plan_digest,
+        expected_plan_digest=derived_digest,
         on_event=on_event,
     )
 

@@ -272,31 +272,27 @@ def compute_uninstall_plan_digest(
     return hashlib.sha256(encoded).hexdigest()
 
 
-def diff_uninstall_plans(
-    reviewed_plan: UninstallPlan,
-    current_plan: UninstallPlan,
-    reviewed_options: UninstallOptions,
-    current_options: UninstallOptions,
+def canonical_plan_sets(
+    plan: UninstallPlan,
+    options: UninstallOptions,
     *,
-    reviewed_bucket_names: Iterable[str] | None = None,
-    current_bucket_names: Iterable[str] | None = None,
-    reviewed_retained_ids: Iterable[str] | None = None,
-    current_retained_ids: Iterable[str] | None = None,
-) -> dict[str, list[str]]:
-    """Return added and removed deletion-set items between reviewed and current plans."""
-    prev = _canonical_plan_sets(
-        reviewed_plan,
-        reviewed_options,
-        selected_bucket_names=reviewed_bucket_names,
-        selected_retained_ids=reviewed_retained_ids,
-    )
-    curr = _canonical_plan_sets(
-        current_plan,
-        current_options,
-        selected_bucket_names=current_bucket_names,
-        selected_retained_ids=current_retained_ids,
+    selected_bucket_names: Iterable[str] | None = None,
+    selected_retained_ids: Iterable[str] | None = None,
+) -> dict[str, object]:
+    """Return the canonicalized deletion-set representation used for plan digests."""
+    return _canonical_plan_sets(
+        plan,
+        options,
+        selected_bucket_names=selected_bucket_names,
+        selected_retained_ids=selected_retained_ids,
     )
 
+
+def diff_canonical_plan_sets(
+    prev: dict[str, object],
+    curr: dict[str, object],
+) -> dict[str, list[str]]:
+    """Return added and removed deletion-set items between two canonical plan sets."""
     added: list[str] = []
     removed: list[str] = []
     for key, label in (
@@ -321,3 +317,30 @@ def diff_uninstall_plans(
             added.append(f"option:{opt_key}={curr_opts[opt_key]}")  # type: ignore[index]
 
     return {"added": added, "removed": removed}
+
+
+def diff_uninstall_plans(
+    reviewed_plan: UninstallPlan,
+    current_plan: UninstallPlan,
+    reviewed_options: UninstallOptions,
+    current_options: UninstallOptions,
+    *,
+    reviewed_bucket_names: Iterable[str] | None = None,
+    current_bucket_names: Iterable[str] | None = None,
+    reviewed_retained_ids: Iterable[str] | None = None,
+    current_retained_ids: Iterable[str] | None = None,
+) -> dict[str, list[str]]:
+    """Return added and removed deletion-set items between reviewed and current plans."""
+    prev = _canonical_plan_sets(
+        reviewed_plan,
+        reviewed_options,
+        selected_bucket_names=reviewed_bucket_names,
+        selected_retained_ids=reviewed_retained_ids,
+    )
+    curr = _canonical_plan_sets(
+        current_plan,
+        current_options,
+        selected_bucket_names=current_bucket_names,
+        selected_retained_ids=current_retained_ids,
+    )
+    return diff_canonical_plan_sets(prev, curr)

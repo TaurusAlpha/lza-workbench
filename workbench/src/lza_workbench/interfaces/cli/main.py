@@ -306,6 +306,7 @@ def uninstall_command(
     skip_installer: params.SkipInstaller = False,
     skip_pipeline: params.SkipPipeline = False,
     allow_incomplete_discovery: params.AllowIncompleteDiscovery = False,
+    plan_digest: params.PlanDigest = None,
     dry_run: params.DryRun = False,
     force: params.Force = False,
 ) -> None:
@@ -322,6 +323,7 @@ def uninstall_command(
         skip_installer=skip_installer,
         skip_pipeline=skip_pipeline,
         allow_incomplete_discovery=allow_incomplete_discovery,
+        plan_digest=plan_digest,
         dry_run=dry_run,
         force=force,
         interactive=_is_interactive(),

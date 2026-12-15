@@ -203,6 +203,8 @@ Planned work:
 - [x] Bind uninstall execution to a deterministic SHA-256 plan digest over the reviewed deletion
   set (aborting on drift with added/removed items) and key stack resume by `(account_id, region,
   stack_name)`.
+- [x] Accept `--plan-digest <digest>` on `lza uninstall` (including `--dry-run`) to verify a
+  locally derived plan against a previously reviewed digest and abort with differences on mismatch.
 - [x] In Local GUI configuration apply (`Pull`/`Push`/`Deploy`), send `overwrite_confirmed=true`
   only when the user explicitly checks the overwrite confirmation box.
 

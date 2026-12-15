@@ -149,7 +149,7 @@ The table lists the flags most useful to remember, not every available option. R
 | `lza config deploy` | Push configuration, start its pipeline, and optionally watch it. | `--dry-run`, `--no-watch`, `--verbose` |
 | `lza pipeline start` | Start a configured LZA pipeline without synchronizing configuration. | `--pipeline-name`, `--dry-run`, `--allow-concurrent` |
 | `lza pipeline watch` | Monitor an existing pipeline execution. | `--pipeline-name`, `--execution-id`, `--poll-interval`, `--verbose` |
-| `lza uninstall` | Plan or remove the LZA solution across accounts and regions. | `--regions`, `--all-regions`, `--accounts`, `--dry-run`, `--delete-s3-buckets`, `--delete-retained-resources`, `--skip-installer`, `--skip-pipeline`, `--allow-incomplete-discovery` |
+| `lza uninstall` | Plan or remove the LZA solution across accounts and regions. | `--regions`, `--all-regions`, `--accounts`, `--dry-run`, `--delete-s3-buckets`, `--delete-retained-resources`, `--skip-installer`, `--skip-pipeline`, `--allow-incomplete-discovery`, `--plan-digest` |
 
 ## Workspace Files
 
@@ -234,5 +234,8 @@ planned accounts, regions, stacks, buckets, and retained resources before applyi
   incomplete-discovery override in the Local GUI; the override is recorded in uninstall state.
 - **Plan digest binding:** Both CLI and Local GUI compute a SHA-256 plan digest over the reviewed
   accounts, regions, stacks (name and ID), selected S3 buckets, selected retained resources, and
-  deletion options. Execution verifies the digest before deleting anything and aborts with the
-  changed items if the deletion set drifted after preview.
+  deletion options. Dry-run previews print `Plan Digest: <digest>` on its own copyable line. Pass
+  `--plan-digest <digest>` to `lza uninstall` (including with `--dry-run`) to verify that a
+  locally derived plan matches a plan reviewed elsewhere before executing in the terminal; execution
+  verifies the digest before deleting anything and aborts with the changed items if the deletion
+  set drifted after preview.
