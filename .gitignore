@@ -232,3 +232,9 @@ __marimo__/
 
 # Repomix: machine-facing LLM repository map generated on demand (gitignored to avoid commit churn)
 .repomix/
+
+# Grimp
+.grimp_cache
+
+# Linter
+.import_linter_cache
