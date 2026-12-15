@@ -15,8 +15,10 @@ from lza_workbench.workspace.schema import AwsConfig, CustomerConfig, WorkspaceC
 from lza_workbench.workspace.uninstall.models import (
     UninstallAccountTarget,
     UninstallDiscoveryFinding,
+    UninstallOptions,
     UninstallPlan,
     UninstallStack,
+    compute_uninstall_plan_digest,
 )
 
 
@@ -184,5 +186,77 @@ def test_web_uninstall_apply_refuses_incomplete_discovery_without_override() -> 
 
         assert allowed_resp.status_code == 200
         mock_thread.start.assert_called_once()
+    finally:
+        web_uninstall._is_uninstall_running = False
+
+
+def test_web_uninstall_apply_rejects_unknown_selected_bucket() -> None:
+    app = create_app(workspace_dir=Path("/workspaces/acme"))
+    mock_ctx = _mock_workspace_context()
+    plan = _plan_with_stacks(["AWSAccelerator-Stage1"])
+    digest = compute_uninstall_plan_digest(
+        plan,
+        UninstallOptions(delete_s3_buckets=True),
+        selected_bucket_names=["aws-accelerator-unknown-bucket"],
+    )
+
+    try:
+        with (
+            patch.object(web_uninstall, "load_workspace_context", return_value=mock_ctx),
+            patch.object(
+                AwsClientFactory, "validate_identity", return_value={"account": "111111111111"}
+            ),
+            patch.object(web_uninstall, "build_uninstall_plan", return_value=plan),
+            patch.object(web_uninstall, "execute_uninstall") as mock_execute,
+        ):
+            resp = TestClient(app).post(
+                "/api/uninstall/apply",
+                json={
+                    "customer_slug_confirmation": "acme",
+                    "plan_digest": digest,
+                    "delete_s3_buckets": True,
+                    "selected_bucket_names": ["aws-accelerator-unknown-bucket"],
+                },
+            )
+
+        assert resp.status_code == 422
+        assert "aws-accelerator-unknown-bucket" in resp.json()["error"]["message"]
+        mock_execute.assert_not_called()
+    finally:
+        web_uninstall._is_uninstall_running = False
+
+
+def test_web_uninstall_apply_rejects_unknown_selected_retained_resource() -> None:
+    app = create_app(workspace_dir=Path("/workspaces/acme"))
+    mock_ctx = _mock_workspace_context()
+    plan = _plan_with_stacks(["AWSAccelerator-Stage1"])
+    digest = compute_uninstall_plan_digest(
+        plan,
+        UninstallOptions(delete_retained_resources=True),
+        selected_retained_ids=["/aws/accelerator/unknown"],
+    )
+
+    try:
+        with (
+            patch.object(web_uninstall, "load_workspace_context", return_value=mock_ctx),
+            patch.object(
+                AwsClientFactory, "validate_identity", return_value={"account": "111111111111"}
+            ),
+            patch.object(web_uninstall, "build_uninstall_plan", return_value=plan),
+            patch.object(web_uninstall, "execute_uninstall") as mock_execute,
+        ):
+            resp = TestClient(app).post(
+                "/api/uninstall/apply",
+                json={
+                    "customer_slug_confirmation": "acme",
+                    "plan_digest": digest,
+                    "delete_retained_resources": True,
+                    "selected_retained_ids": ["/aws/accelerator/unknown"],
+                },
+            )
+
+        assert resp.status_code == 422
+        assert "/aws/accelerator/unknown" in resp.json()["error"]["message"]
+        mock_execute.assert_not_called()
     finally:
         web_uninstall._is_uninstall_running = False

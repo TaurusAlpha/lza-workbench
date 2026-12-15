@@ -161,6 +161,22 @@ def _verify_and_prepare_apply_plan(
         execution_context=execution_context,
         options=options,
     )
+    if payload.delete_s3_buckets and payload.selected_bucket_names is not None:
+        known_buckets = {b.bucket_name for b in plan.s3_buckets}
+        unknown_buckets = sorted({name for name in payload.selected_bucket_names if name not in known_buckets})
+        if unknown_buckets:
+            raise LzaError(
+                "Selected S3 bucket(s) are not in the re-derived uninstall plan: "
+                f"{', '.join(unknown_buckets)}. Re-run preview before applying."
+            )
+    if payload.delete_retained_resources and payload.selected_retained_ids is not None:
+        known_retained = {r.physical_id for r in plan.retained_resources}
+        unknown_retained = sorted({rid for rid in payload.selected_retained_ids if rid not in known_retained})
+        if unknown_retained:
+            raise LzaError(
+                "Selected retained resource(s) are not in the re-derived uninstall plan: "
+                f"{', '.join(unknown_retained)}. Re-run preview before applying."
+            )
     recomputed_digest = compute_uninstall_plan_digest(
         plan,
         options,

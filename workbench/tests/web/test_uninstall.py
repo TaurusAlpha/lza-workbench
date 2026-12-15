@@ -15,11 +15,13 @@ from lza_workbench.interfaces.web.app import create_app
 from lza_workbench.workspace.schema import AwsConfig, CustomerConfig, WorkspaceConfig
 from lza_workbench.workspace.uninstall.models import (
     UninstallAccountTarget,
+    UninstallOptions,
     UninstallPlan,
     UninstallProgress,
     UninstallRetainedResource,
     UninstallS3Bucket,
     UninstallStack,
+    compute_uninstall_plan_digest,
 )
 from lza_workbench.workspace.uninstall.state import RetainedResourceRecord
 
@@ -194,6 +196,12 @@ def test_uninstall_apply_endpoint_success() -> None:
     app = create_app(workspace_dir=Path("/workspaces/acme"))
     mock_ctx = _mock_workspace_context(slug="acme")
     sample_plan = _sample_uninstall_plan()
+    plan_digest = compute_uninstall_plan_digest(
+        sample_plan,
+        UninstallOptions(delete_s3_buckets=True, delete_retained_resources=True),
+        selected_bucket_names=["aws-accelerator-config-111111111111-eu-west-1"],
+        selected_retained_ids=["/aws/accelerator/log"],
+    )
 
     try:
         with (
@@ -214,6 +222,7 @@ def test_uninstall_apply_endpoint_success() -> None:
                 "/api/uninstall/apply",
                 json={
                     "customer_slug_confirmation": "acme",
+                    "plan_digest": plan_digest,
                     "delete_s3_buckets": True,
                     "selected_bucket_names": ["aws-accelerator-config-111111111111-eu-west-1"],
                     "delete_retained_resources": True,

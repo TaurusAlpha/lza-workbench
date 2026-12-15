@@ -141,6 +141,19 @@ def test_plan_digest_stable_across_ordering() -> None:
     assert digest_a == digest_b
 
 
+def test_plan_digest_ignores_volatile_fields() -> None:
+    opts = UninstallOptions(delete_s3_buckets=True, delete_retained_resources=True)
+    plan_a = _make_sample_plan()
+    plan_b = _make_sample_plan()
+    plan_b.stacks[0].creation_time = datetime(2027, 6, 15, tzinfo=UTC)
+    plan_b.stacks[0].termination_protection = True
+    plan_b.stacks[0].account_name = "DifferentDisplayName"
+    plan_b.s3_buckets[0].action_status = "DELETED"
+    plan_b.retained_resources[0].action_status = "DELETED"
+
+    assert compute_uninstall_plan_digest(plan_a, opts) == compute_uninstall_plan_digest(plan_b, opts)
+
+
 @pytest.mark.parametrize(
     "mutation",
     [
