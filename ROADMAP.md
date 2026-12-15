@@ -34,9 +34,8 @@ and status snapshots. Customer configuration stays in the customer's repository 
 Close the installation record after an uninstall and preserve its history. A fresh install creates
 a new installation record under the same customer.
 
-Start with a single administrator. Defer SSO, roles, per-customer access, central job dispatch,
-local acceptance of jobs, and cross-engineer locking. These require separate design before becoming
-implementation work.
+Start with a single administrator. The accepted first worker slice is tracked in TODO.md. SSO,
+user roles and cross-engineer coordination beyond central job dispatch remain future directions.
 
 1. Publish verified status snapshots and show a read-only customer list.
 2. Compare snapshots and report differences as observed changes with an unknown actor.
@@ -78,13 +77,15 @@ customers, and reduce Workbench to the CLI plus a local worker. Operations are r
 web interface and executed on the engineer's machine by the Workbench worker using the engineer's
 AWS profile. The server does not hold AWS credentials and does not execute operations. The worker
 polls the server over outbound HTTPS and reports progress and results. The mapping from an
-installation to a local workspace and AWS profile stays in local configuration and is never sent
+customer to a local workspace and AWS profile stays in local configuration and is never sent
 to the server.
 
-The existing local Web GUI remains until its capabilities are available in the central interface,
-and is then retired. Migrate by capability, starting with read-only operations and finishing with
-destructive ones. The CLI remains fully usable without the server.
+The existing Local GUI remains during migration. The accepted first slice delivers Registry
+Contract v2 and then the read-only `status.publish` worker. Later phases add live reads, previews,
+configuration transfers and non-destructive installer operations. Destructive execution stays in
+the engineer's terminal, with the central interface providing reviewed scope and hand-off.
 
-The job protocol, confirmation of mutating and destructive operations, per-installation
-concurrency control, authentication and authorization, and the transition plan require separate
-design before becoming implementation work.
+Before enabling worker mutations, require scoped worker credentials, plan-bound confirmation,
+mutation recovery and shared workspace operation locking. These requirements precede any move to
+SSO or multi-user operation. The CLI remains usable without the server.
+[Job design and phase gates](docs/job-execution-design.md#phase-gates)

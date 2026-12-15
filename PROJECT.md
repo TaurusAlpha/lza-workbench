@@ -41,8 +41,8 @@ The application is workspace-based.
 
 Each local workspace is an independent execution context outside this repository. Multiple local
 workspaces may refer to the same LZA installation. The central registry owns customer and
-installation identity. A fresh install after an uninstall creates a new installation record under
-the same customer.
+installation identity. The accepted registry direction is customer-centric, with at most one
+active internal generation per customer and retained history across reinstalls.
 
 Example:
 
@@ -191,6 +191,11 @@ from local workspace readiness and are validated by the feature actions that req
 The Web GUI is the primary planned interactive interface. The CLI remains a supported interface
 for automation, debugging, SSH, and advanced use. Both should expose meaningful LZA actions rather
 than low-level AWS resource operations directly.
+
+The central interface design uses an outbound local worker over HTTPS. The server stores
+observations and coordinates jobs. AWS authentication, workspace bindings and execution remain on
+the engineer's machine. The CLI remains usable when the server is unreachable. Destructive
+execution stays in the terminal as capabilities migrate from the Local GUI.
 
 General principles:
 

@@ -47,6 +47,7 @@ are identified explicitly in their reference sections.
 ### Registry
 
 - `lza registry publish`
+- `lza worker bind`, `lza worker run` (planned)
 
 ## Command Reference and Feature Work
 
@@ -304,6 +305,19 @@ Planned work:
   existing installations before their first snapshot is published.
 - [x] Build the customer list page with React, TypeScript, and Vite. Show each installation's status,
   configured and deployed LZA versions, last pipeline result, and observation time.
+
+### Registry Contract v2 and read-only worker
+
+Planned work, in order:
+
+- [ ] Implement [Registry Contract v2](docs/registry-contract.md#planned-v2). Preflight existing
+  data, resolve owner decisions, preserve generation and snapshot history, and update the
+  customer-centric API, workspace link, publisher and frontend types.
+- [ ] Add `lza worker bind` for explicit local customer mapping and `lza worker run` for outbound
+  job polling. Implement only read-only job claim, heartbeat, expiry and completion for
+  `status.publish`. Reuse verified explicit-target collection without workspace writes. Add
+  the customer detail action and job state display.
+  [First slice](docs/job-execution-design.md#11-the-first-slice-framework--statuspublish)
 
 ## Observed Changes
 
