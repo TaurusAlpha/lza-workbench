@@ -28,6 +28,52 @@ let selectedRetainedIds = new Set();
 let retainedTypeFilter = "ALL";
 let isApplying = false;
 
+async function computePlanDigest(plan, options, bucketsSet, retainedSet) {
+  const deleteBuckets = bucketsSet.size > 0;
+  const deleteRetained = retainedSet.size > 0;
+  const uniqSort = (arr) => Array.from(new Set(arr)).sort();
+
+  const accounts = uniqSort((plan.accounts || []).map((a) => a.accountId));
+  const regions = uniqSort(plan.regions || []);
+  const stacks = uniqSort(
+    (plan.stacks || []).map((s) => `${s.accountId}/${s.region}/${s.stackName}/${s.stackId || ""}`)
+  );
+  const buckets = deleteBuckets
+    ? uniqSort(
+        (plan.s3Buckets || [])
+          .filter((b) => bucketsSet.has(b.bucketName))
+          .map((b) => `${b.accountId}/${b.region}/${b.bucketName}`)
+      )
+    : [];
+  const retainedResources = deleteRetained
+    ? uniqSort(
+        (plan.retainedResources || [])
+          .filter((r) => retainedSet.has(r.physicalId))
+          .map((r) => `${r.accountId}/${r.region}/${r.resourceType}/${r.physicalId}`)
+      )
+    : [];
+
+  const canonical = {
+    accounts,
+    buckets,
+    options: {
+      accelerator_prefix: plan.acceleratorPrefix || "AWSAccelerator",
+      delete_retained_resources: deleteRetained,
+      delete_s3_buckets: deleteBuckets,
+      skip_installer: Boolean(options.skip_installer),
+      skip_pipeline: Boolean(options.skip_pipeline),
+    },
+    regions,
+    retained_resources: retainedResources,
+    stacks,
+  };
+  const encoded = new TextEncoder().encode(JSON.stringify(canonical));
+  const hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export function cleanupUninstallPolling() {
   if (pollingTimer) {
     clearInterval(pollingTimer);
@@ -334,7 +380,39 @@ function renderPlanPreview(container) {
     stacks,
     s3Buckets,
     retainedResources,
+    discoveryFindings = [],
+    planDigest = "",
   } = currentPlan;
+
+  const findingsHtml =
+    discoveryFindings.length > 0
+      ? `
+    <div class="alert alert-danger" id="uninstall-discovery-findings-banner" style="margin-bottom: 1.5rem;">
+      <div class="alert-content">
+        <h3 class="alert-title">Incomplete Discovery (${discoveryFindings.length} finding${discoveryFindings.length === 1 ? "" : "s"})</h3>
+        <p class="alert-desc" style="margin-bottom: 0.75rem;">
+          Some accounts, regions, or resources could not be inspected. Apply is blocked unless you explicitly confirm the incomplete-discovery override.
+        </p>
+        <ul style="margin: 0; padding-left: 1.25rem; font-size: 0.875rem;">
+          ${discoveryFindings
+            .map(
+              (f) => `
+            <li>
+              <strong>[${escapeHtml(f.category)}]</strong>
+              <code>${escapeHtml(f.scope)}</code>
+              ${f.accountId ? `account <code>${escapeHtml(f.accountId)}</code>` : ""}
+              ${f.region ? `region <code>${escapeHtml(f.region)}</code>` : ""}
+              ${f.resource ? `resource <code>${escapeHtml(f.resource)}</code>` : ""}
+              &mdash; ${escapeHtml(f.message)}
+            </li>
+          `
+            )
+            .join("")}
+        </ul>
+      </div>
+    </div>
+  `
+      : "";
 
   // Group retained resources by resource type
   const typeCounts = {};
@@ -357,11 +435,15 @@ function renderPlanPreview(container) {
         </svg>
         Adjust Scope &amp; Options
       </button>
-      <div style="display: flex; align-items: center; gap: 0.5rem;">
+      <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+        <span class="text-muted" style="font-size: 0.8125rem;">Plan Digest:</span>
+        <code id="uninstall-plan-digest" class="badge badge-neutral mono-val">${escapeHtml(planDigest || "computing...")}</code>
         <span class="text-muted" style="font-size: 0.8125rem;">Assumed Role:</span>
         <span class="badge badge-neutral mono-val">${escapeHtml(currentOptions.assume_role_name || "AWSAccelerator-PipelineRole")}</span>
       </div>
     </div>
+
+    ${findingsHtml}
 
     <!-- Top Warning Banner -->
     <div class="alert alert-warning uninstall-danger-banner">
@@ -610,6 +692,14 @@ function renderPlanPreview(container) {
 
   // Attach event handlers
   setupPlanEvents(container);
+
+  computePlanDigest(currentPlan, currentOptions, selectedBuckets, selectedRetainedIds)
+    .then((digest) => {
+      currentPlan.planDigest = digest;
+      const badge = container.querySelector("#uninstall-plan-digest");
+      if (badge) badge.textContent = digest;
+    })
+    .catch(() => {});
 }
 
 function setupPlanEvents(container) {
@@ -703,9 +793,31 @@ function setupPlanEvents(container) {
 function openConfirmationModal(container) {
   if (!currentPlan) return;
 
-  const { customerName, customerSlug, totalStacks, protectedStacks } = currentPlan;
+  const { customerName, customerSlug, totalStacks, protectedStacks, discoveryFindings = [], planDigest = "" } = currentPlan;
   const bucketCount = selectedBuckets.size;
   const retainedCount = selectedRetainedIds.size;
+  const hasFindings = discoveryFindings.length > 0;
+  const overrideSectionHtml = hasFindings
+    ? `
+        <div class="alert alert-warning" style="margin-bottom: 1rem;">
+          <label class="checkbox-label" for="chk-allow-incomplete-discovery" style="display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; font-weight: 600;">
+            <input type="checkbox" id="chk-allow-incomplete-discovery" style="margin-top: 0.2rem;">
+            <span>Proceed despite incomplete discovery (${discoveryFindings.length} finding${discoveryFindings.length === 1 ? "" : "s"})</span>
+          </label>
+          <ul style="margin: 0.5rem 0 0 1.5rem; padding: 0; font-size: 0.8125rem;">
+            ${discoveryFindings
+              .map(
+                (f) => `
+              <li>
+                <code>${escapeHtml(f.scope)}</code> (${escapeHtml(f.category)}): ${escapeHtml(f.message)}
+              </li>
+            `
+              )
+              .join("")}
+          </ul>
+        </div>
+    `
+    : "";
 
   const modalOverlay = document.createElement("div");
   modalOverlay.className = "plan-modal-overlay";
@@ -733,7 +845,10 @@ function openConfirmationModal(container) {
           <li><strong>${totalStacks} CloudFormation Stacks</strong> (${protectedStacks} with termination protection will be unlocked)</li>
           <li><strong>${bucketCount} S3 Buckets</strong> will be completely emptied and deleted</li>
           <li><strong>${retainedCount} Retained Resources</strong> will be force-deleted (LogGroups, KMS keys, etc.)</li>
+          <li><strong>Plan Digest:</strong> <code id="modal-plan-digest" class="mono-val">${escapeHtml(planDigest || "computing...")}</code></li>
         </ul>
+
+        ${overrideSectionHtml}
 
         <div class="alert alert-danger" style="margin-bottom: 1.25rem;">
           <span>This action cannot be undone. All configuration and operational metadata for this workspace will be reset.</span>
@@ -762,22 +877,46 @@ function openConfirmationModal(container) {
   const cancelBtn = modalOverlay.querySelector("#modal-cancel-btn");
   const confirmBtn = modalOverlay.querySelector("#modal-confirm-btn");
   const input = modalOverlay.querySelector("#slug-confirm-input");
+  const chkOverride = modalOverlay.querySelector("#chk-allow-incomplete-discovery");
 
   const closeModal = () => modalOverlay.remove();
   closeBtn.addEventListener("click", closeModal);
   cancelBtn.addEventListener("click", closeModal);
 
-  input.addEventListener("input", () => {
-    confirmBtn.disabled = input.value.trim() !== customerSlug;
-  });
+  function updateConfirmEnabled() {
+    const slugMatches = input.value.trim() === customerSlug;
+    const overrideOk = !hasFindings || Boolean(chkOverride?.checked);
+    confirmBtn.disabled = !(slugMatches && overrideOk);
+  }
+
+  input.addEventListener("input", updateConfirmEnabled);
+  if (chkOverride) {
+    chkOverride.addEventListener("change", updateConfirmEnabled);
+  }
+
+  computePlanDigest(currentPlan, currentOptions, selectedBuckets, selectedRetainedIds)
+    .then((digest) => {
+      currentPlan.planDigest = digest;
+      const modalDigestEl = modalOverlay.querySelector("#modal-plan-digest");
+      if (modalDigestEl) modalDigestEl.textContent = digest;
+    })
+    .catch(() => {});
 
   confirmBtn.addEventListener("click", async () => {
     confirmBtn.disabled = true;
     confirmBtn.textContent = "Starting Teardown...";
 
     try {
+      const resolvedDigest = await computePlanDigest(
+        currentPlan,
+        currentOptions,
+        selectedBuckets,
+        selectedRetainedIds
+      );
       const payload = {
         customer_slug_confirmation: input.value.trim(),
+        plan_digest: resolvedDigest,
+        allow_incomplete_discovery: Boolean(chkOverride?.checked),
         delete_s3_buckets: selectedBuckets.size > 0,
         selected_bucket_names: Array.from(selectedBuckets),
         delete_retained_resources: selectedRetainedIds.size > 0,

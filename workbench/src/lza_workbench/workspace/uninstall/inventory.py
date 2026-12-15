@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from botocore.exceptions import ClientError
 from ruamel.yaml import YAML
 
 from lza_workbench.configuration.validation import parse_yaml_file
@@ -15,6 +16,7 @@ from lza_workbench.infrastructure.aws.cloudformation import (
     get_stack_resources,
     list_matching_stacks,
 )
+from lza_workbench.infrastructure.aws.errors import AwsErrorCategory, classify_aws_error
 from lza_workbench.infrastructure.aws.organizations import list_organization_accounts
 from lza_workbench.infrastructure.aws.s3 import list_buckets_by_prefix
 from lza_workbench.infrastructure.aws.session import (
@@ -24,6 +26,7 @@ from lza_workbench.infrastructure.aws.session import (
 from lza_workbench.workspace.target_verification import verify_management_account
 from lza_workbench.workspace.uninstall.models import (
     UninstallAccountTarget,
+    UninstallDiscoveryFinding,
     UninstallOptions,
     UninstallPlan,
     UninstallRetainedResource,
@@ -31,6 +34,32 @@ from lza_workbench.workspace.uninstall.models import (
     UninstallStack,
     UninstallTarget,
 )
+
+_THROTTLING_CODES = frozenset(
+    {
+        "Throttling",
+        "ThrottlingException",
+        "RequestLimitExceeded",
+        "TooManyRequestsException",
+        "SlowDown",
+    }
+)
+
+
+def _classify_discovery_error(exc: Exception) -> str:
+    target_exc = exc.__cause__ if isinstance(exc.__cause__, Exception) else exc
+    if isinstance(target_exc, ClientError):
+        code = target_exc.response.get("Error", {}).get("Code", "")
+        if code in _THROTTLING_CODES:
+            return "throttling"
+    info = classify_aws_error(target_exc)
+    if info.code in _THROTTLING_CODES:
+        return "throttling"
+    if info.category == AwsErrorCategory.ACCESS_DENIED:
+        return "access_denied"
+    if info.category == AwsErrorCategory.UNAVAILABLE:
+        return "auth_unavailable"
+    return "unexpected_error"
 
 if TYPE_CHECKING:
     from lza_workbench.workspace.schema import AwsConfig
@@ -50,10 +79,53 @@ def resolve_uninstall_execution_context(aws_config: AwsConfig) -> AwsExecutionCo
     return execution_context
 
 
+def _read_regions_from_global_config(
+    config_dir: Path,
+    *,
+    findings: list[UninstallDiscoveryFinding] | None = None,
+) -> list[str]:
+    global_config_path = config_dir / "global-config.yaml"
+    if not global_config_path.is_file():
+        alt_path = config_dir / "global-config.yml"
+        if alt_path.is_file():
+            global_config_path = alt_path
+
+    if not global_config_path.is_file():
+        return []
+
+    try:
+        data = parse_yaml_file(global_config_path)
+        if isinstance(data, dict):
+            regions: set[str] = set()
+            home_region = data.get("homeRegion")
+            if home_region and isinstance(home_region, str):
+                regions.add(home_region.strip())
+            enabled = data.get("enabledRegions", [])
+            if isinstance(enabled, list):
+                for r in enabled:
+                    if isinstance(r, str):
+                        regions.add(r.strip())
+            if regions:
+                return sorted(regions)
+    except Exception as exc:
+        if findings is not None:
+            findings.append(
+                UninstallDiscoveryFinding(
+                    scope="global_config",
+                    category=_classify_discovery_error(exc),
+                    message=f"Failed to read regions from '{global_config_path}': {exc}",
+                    resource=str(global_config_path),
+                )
+            )
+    return []
+
+
 def resolve_target_regions(
     target: UninstallTarget,
     execution_context: AwsExecutionContext,
     options: UninstallOptions,
+    *,
+    findings: list[UninstallDiscoveryFinding] | None = None,
 ) -> list[str]:
     """Resolve target regions from options, global-config.yaml, or AWS."""
     if options.regions:
@@ -69,29 +141,9 @@ def resolve_target_regions(
 
     # Default to global-config.yaml when a local configuration directory is provided
     if target.config_dir is not None:
-        global_config_path = target.config_dir / "global-config.yaml"
-        if not global_config_path.is_file():
-            alt_path = target.config_dir / "global-config.yml"
-            if alt_path.is_file():
-                global_config_path = alt_path
-
-        if global_config_path.is_file():
-            try:
-                data = parse_yaml_file(global_config_path)
-                if isinstance(data, dict):
-                    regions: set[str] = set()
-                    home_region = data.get("homeRegion")
-                    if home_region and isinstance(home_region, str):
-                        regions.add(home_region.strip())
-                    enabled = data.get("enabledRegions", [])
-                    if isinstance(enabled, list):
-                        for r in enabled:
-                            if isinstance(r, str):
-                                regions.add(r.strip())
-                    if regions:
-                        return sorted(regions)
-            except Exception:
-                pass
+        regions = _read_regions_from_global_config(target.config_dir, findings=findings)
+        if regions:
+            return regions
 
     # Fallback to target home region
     fallback = target.home_region or "us-east-1"
@@ -144,6 +196,8 @@ def _discover_organization_accounts(
     mgmt_account_id: str,
     account_filter: list[str],
     assume_role_name: str,
+    *,
+    findings: list[UninstallDiscoveryFinding] | None = None,
 ) -> list[UninstallAccountTarget]:
     try:
         org_client = execution_context.factory.get_client("organizations")
@@ -167,7 +221,16 @@ def _discover_organization_accounts(
                 )
             )
         return targets
-    except Exception:
+    except Exception as exc:
+        if findings is not None:
+            findings.append(
+                UninstallDiscoveryFinding(
+                    scope="organizations",
+                    category=_classify_discovery_error(exc),
+                    message=str(exc),
+                    account_id=mgmt_account_id or None,
+                )
+            )
         return []
 
 
@@ -175,6 +238,8 @@ def resolve_target_accounts(
     target: UninstallTarget,
     execution_context: AwsExecutionContext,
     options: UninstallOptions,
+    *,
+    findings: list[UninstallDiscoveryFinding] | None = None,
 ) -> list[UninstallAccountTarget]:
     """Resolve target accounts via profiles file, AWS Organizations, or target default."""
     mgmt_account_id = (
@@ -193,7 +258,11 @@ def resolve_target_accounts(
 
     # 2. AWS Organizations discovery
     org_targets = _discover_organization_accounts(
-        execution_context, mgmt_account_id, options.accounts, options.assume_role_name
+        execution_context,
+        mgmt_account_id,
+        options.accounts,
+        options.assume_role_name,
+        findings=findings,
     )
     if org_targets:
         return org_targets
@@ -219,7 +288,12 @@ def _inspect_account_region(
     execution_context: AwsExecutionContext,
     accelerator_prefix: str,
     options: UninstallOptions,
-) -> tuple[list[UninstallStack], list[UninstallRetainedResource], list[UninstallS3Bucket]]:
+) -> tuple[
+    list[UninstallStack],
+    list[UninstallRetainedResource],
+    list[UninstallS3Bucket],
+    list[UninstallDiscoveryFinding],
+]:
     """Inspect stacks, retained resources, and S3 buckets for one (account, region) pair."""
     # Build client factory for target account & region
     if account.profile:
@@ -233,6 +307,7 @@ def _inspect_account_region(
     discovered_stacks: list[UninstallStack] = []
     discovered_retained: list[UninstallRetainedResource] = []
     discovered_buckets: list[UninstallS3Bucket] = []
+    region_findings: list[UninstallDiscoveryFinding] = []
 
     # 1. CloudFormation stacks
     try:
@@ -263,7 +338,9 @@ def _inspect_account_region(
             # Retained resources
             retained_list: list[UninstallRetainedResource] = []
             try:
-                resources = get_stack_resources(client=cfn_client, stack_name=stack_name)
+                resources = get_stack_resources(
+                    client=cfn_client, stack_name=stack_name, raise_on_error=True
+                )
                 for res in resources:
                     if res.get("IsRetained"):
                         retained_item = UninstallRetainedResource(
@@ -277,12 +354,22 @@ def _inspect_account_region(
                         )
                         retained_list.append(retained_item)
                         discovered_retained.append(retained_item)
-            except Exception:
-                pass
+            except Exception as exc:
+                region_findings.append(
+                    UninstallDiscoveryFinding(
+                        scope="stack_resources",
+                        category=_classify_discovery_error(exc),
+                        message=str(exc),
+                        account_id=account.account_id,
+                        region=region,
+                        resource=stack_name,
+                    )
+                )
 
             discovered_stacks.append(
                 UninstallStack(
                     stack_name=stack_name,
+                    stack_id=s.get("StackId"),
                     account_id=account.account_id,
                     account_name=account.name,
                     region=region,
@@ -292,9 +379,16 @@ def _inspect_account_region(
                     retained_resources=retained_list,
                 )
             )
-    except Exception:
-        # Graceful inspection failure for inaccessible accounts/regions
-        pass
+    except Exception as exc:
+        region_findings.append(
+            UninstallDiscoveryFinding(
+                scope="cloudformation",
+                category=_classify_discovery_error(exc),
+                message=str(exc),
+                account_id=account.account_id,
+                region=region,
+            )
+        )
 
     # 2. S3 buckets
     try:
@@ -319,10 +413,18 @@ def _inspect_account_region(
                     action_status="RETAINED",
                 )
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        region_findings.append(
+            UninstallDiscoveryFinding(
+                scope="s3",
+                category=_classify_discovery_error(exc),
+                message=str(exc),
+                account_id=account.account_id,
+                region=region,
+            )
+        )
 
-    return discovered_stacks, discovered_retained, discovered_buckets
+    return discovered_stacks, discovered_retained, discovered_buckets, region_findings
 
 
 def sort_stacks_in_reverse_deployment_order(
@@ -373,8 +475,9 @@ def build_uninstall_plan(
 ) -> UninstallPlan:
     """Discover all LZA resources and assemble an ordered UninstallPlan."""
     accelerator_prefix = target.accelerator_prefix or "AWSAccelerator"
-    regions = resolve_target_regions(target, execution_context, options)
-    accounts = resolve_target_accounts(target, execution_context, options)
+    all_findings: list[UninstallDiscoveryFinding] = []
+    regions = resolve_target_regions(target, execution_context, options, findings=all_findings)
+    accounts = resolve_target_accounts(target, execution_context, options, findings=all_findings)
 
     all_stacks: list[UninstallStack] = []
     all_retained: list[UninstallRetainedResource] = []
@@ -396,13 +499,34 @@ def build_uninstall_plan(
         }
 
         for future in concurrent.futures.as_completed(future_to_task):
+            acc, reg = future_to_task[future]
             try:
-                stacks, retained, buckets = future.result()
+                stacks, retained, buckets, region_findings = future.result()
                 all_stacks.extend(stacks)
                 all_retained.extend(retained)
                 all_buckets.extend(buckets)
-            except Exception:
-                pass
+                all_findings.extend(region_findings)
+            except Exception as exc:
+                all_findings.append(
+                    UninstallDiscoveryFinding(
+                        scope="account_region",
+                        category=_classify_discovery_error(exc),
+                        message=str(exc),
+                        account_id=acc.account_id,
+                        region=reg,
+                    )
+                )
+
+    all_findings.sort(
+        key=lambda f: (
+            f.scope,
+            f.account_id or "",
+            f.region or "",
+            f.resource or "",
+            f.category,
+            f.message,
+        )
+    )
 
     mgmt_account_id = (
         target.management_account_id
@@ -420,6 +544,7 @@ def build_uninstall_plan(
         stacks=ordered_stacks,
         retained_resources=all_retained,
         s3_buckets=all_buckets,
+        discovery_findings=all_findings,
     )
 
 

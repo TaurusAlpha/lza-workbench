@@ -437,6 +437,7 @@ def get_retained_logical_ids(
     *,
     client: Any,
     stack_name: str,
+    raise_on_error: bool = False,
 ) -> set[str]:
     """Identify logical resource IDs configured with DeletionPolicy: Retain."""
     clean_stack_name = (stack_name or "").strip()
@@ -472,7 +473,8 @@ def get_retained_logical_ids(
             for match in pattern.finditer(template_body):
                 retained_ids.add(match.group(1))
     except (ClientError, BotoCoreError):
-        pass
+        if raise_on_error:
+            raise
 
     return retained_ids
 
@@ -481,13 +483,16 @@ def get_stack_resources(
     *,
     client: Any,
     stack_name: str,
+    raise_on_error: bool = False,
 ) -> list[dict[str, Any]]:
     """Retrieve physical resources associated with a stack, tagging retained resources."""
     clean_stack_name = (stack_name or "").strip()
     if not clean_stack_name:
         return []
 
-    retained_ids = get_retained_logical_ids(client=client, stack_name=clean_stack_name)
+    retained_ids = get_retained_logical_ids(
+        client=client, stack_name=clean_stack_name, raise_on_error=raise_on_error
+    )
     resources: list[dict[str, Any]] = []
 
     try:
@@ -507,7 +512,8 @@ def get_stack_resources(
                     }
                 )
     except (ClientError, BotoCoreError):
-        pass
+        if raise_on_error:
+            raise
 
     return resources
 

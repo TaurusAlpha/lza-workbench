@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -72,7 +75,20 @@ class UninstallOptions:
     delete_retained_resources: bool = False
     skip_installer: bool = False
     skip_pipeline: bool = False
+    allow_incomplete_discovery: bool = False
     max_workers: int = 10
+
+
+@dataclass(frozen=True)
+class UninstallDiscoveryFinding:
+    """Structured discovery failure or skipped scope recorded during uninstall planning."""
+
+    scope: str
+    category: str
+    message: str
+    account_id: str | None = None
+    region: str | None = None
+    resource: str | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +110,7 @@ class UninstallStack:
     account_id: str
     account_name: str
     region: str
+    stack_id: str | None = None
     creation_time: datetime | None = None
     termination_protection: bool = False
     is_pipeline_or_installer: bool = False
@@ -137,6 +154,11 @@ class UninstallPlan:
     stacks: list[UninstallStack]
     retained_resources: list[UninstallRetainedResource]
     s3_buckets: list[UninstallS3Bucket]
+    discovery_findings: list[UninstallDiscoveryFinding] = field(default_factory=list)
+
+    @property
+    def has_discovery_findings(self) -> bool:
+        return bool(self.discovery_findings)
 
     @property
     def total_stacks(self) -> int:
@@ -164,10 +186,138 @@ class UninstallProgress:
     completed_at: str | None = None
     status: str = "NOT_STARTED"  # NOT_STARTED, IN_PROGRESS, COMPLETED, FAILED, INTERRUPTED
     deleted_stacks: list[str] = field(default_factory=list)
+    deleted_stack_keys: list[str] = field(default_factory=list)
     failed_stacks: list[dict[str, str]] = field(default_factory=list)
     deleted_retained: list[dict[str, str]] = field(default_factory=list)
     failed_retained: list[dict[str, str]] = field(default_factory=list)
     deleted_buckets: list[str] = field(default_factory=list)
     failed_buckets: list[dict[str, str]] = field(default_factory=list)
     retained_resources_remaining: list[dict[str, str]] = field(default_factory=list)
+    incomplete_discovery_override: bool = False
+    discovery_findings: list[dict[str, str | None]] = field(default_factory=list)
+    plan_digest: str | None = None
     error: str | None = None
+
+
+def stack_resume_key(account_id: str, region: str, stack_name: str) -> str:
+    """Return the unique composite resume key for a stack across accounts and regions."""
+    return f"{account_id}:{region}:{stack_name}"
+
+
+def _canonical_plan_sets(
+    plan: UninstallPlan,
+    options: UninstallOptions,
+    *,
+    selected_bucket_names: Iterable[str] | None = None,
+    selected_retained_ids: Iterable[str] | None = None,
+) -> dict[str, object]:
+    selected_buckets_set = set(selected_bucket_names) if selected_bucket_names is not None else None
+    selected_retained_set = set(selected_retained_ids) if selected_retained_ids is not None else None
+
+    if not options.delete_s3_buckets:
+        buckets: list[str] = []
+    else:
+        buckets = sorted(
+            {
+                f"{b.account_id}/{b.region}/{b.bucket_name}"
+                for b in plan.s3_buckets
+                if selected_buckets_set is None or b.bucket_name in selected_buckets_set
+            }
+        )
+
+    if not options.delete_retained_resources:
+        retained: list[str] = []
+    else:
+        retained = sorted(
+            {
+                f"{r.account_id}/{r.region}/{r.resource_type}/{r.physical_id}"
+                for r in plan.retained_resources
+                if selected_retained_set is None or r.physical_id in selected_retained_set
+            }
+        )
+
+    return {
+        "accounts": sorted({a.account_id for a in plan.accounts}),
+        "buckets": buckets,
+        "options": {
+            "accelerator_prefix": plan.accelerator_prefix,
+            "delete_retained_resources": bool(options.delete_retained_resources),
+            "delete_s3_buckets": bool(options.delete_s3_buckets),
+            "skip_installer": bool(options.skip_installer),
+            "skip_pipeline": bool(options.skip_pipeline),
+        },
+        "regions": sorted(set(plan.regions)),
+        "retained_resources": retained,
+        "stacks": sorted(
+            {f"{s.account_id}/{s.region}/{s.stack_name}/{s.stack_id or ''}" for s in plan.stacks}
+        ),
+    }
+
+
+def compute_uninstall_plan_digest(
+    plan: UninstallPlan,
+    options: UninstallOptions,
+    *,
+    selected_bucket_names: Iterable[str] | None = None,
+    selected_retained_ids: Iterable[str] | None = None,
+) -> str:
+    """Compute a deterministic SHA-256 digest over the exact uninstall deletion set."""
+    canonical = _canonical_plan_sets(
+        plan,
+        options,
+        selected_bucket_names=selected_bucket_names,
+        selected_retained_ids=selected_retained_ids,
+    )
+    encoded = json.dumps(canonical, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def diff_uninstall_plans(
+    reviewed_plan: UninstallPlan,
+    current_plan: UninstallPlan,
+    reviewed_options: UninstallOptions,
+    current_options: UninstallOptions,
+    *,
+    reviewed_bucket_names: Iterable[str] | None = None,
+    current_bucket_names: Iterable[str] | None = None,
+    reviewed_retained_ids: Iterable[str] | None = None,
+    current_retained_ids: Iterable[str] | None = None,
+) -> dict[str, list[str]]:
+    """Return added and removed deletion-set items between reviewed and current plans."""
+    prev = _canonical_plan_sets(
+        reviewed_plan,
+        reviewed_options,
+        selected_bucket_names=reviewed_bucket_names,
+        selected_retained_ids=reviewed_retained_ids,
+    )
+    curr = _canonical_plan_sets(
+        current_plan,
+        current_options,
+        selected_bucket_names=current_bucket_names,
+        selected_retained_ids=current_retained_ids,
+    )
+
+    added: list[str] = []
+    removed: list[str] = []
+    for key, label in (
+        ("accounts", "account"),
+        ("regions", "region"),
+        ("stacks", "stack"),
+        ("buckets", "bucket"),
+        ("retained_resources", "retained"),
+    ):
+        prev_items = set(prev[key])  # type: ignore[arg-type]
+        curr_items = set(curr[key])  # type: ignore[arg-type]
+        for item in sorted(curr_items - prev_items):
+            added.append(f"{label}:{item}")
+        for item in sorted(prev_items - curr_items):
+            removed.append(f"{label}:{item}")
+
+    prev_opts = prev["options"]  # type: ignore[assignment]
+    curr_opts = curr["options"]  # type: ignore[assignment]
+    for opt_key in sorted(prev_opts):  # type: ignore[arg-type]
+        if prev_opts[opt_key] != curr_opts[opt_key]:  # type: ignore[index]
+            removed.append(f"option:{opt_key}={prev_opts[opt_key]}")  # type: ignore[index]
+            added.append(f"option:{opt_key}={curr_opts[opt_key]}")  # type: ignore[index]
+
+    return {"added": added, "removed": removed}

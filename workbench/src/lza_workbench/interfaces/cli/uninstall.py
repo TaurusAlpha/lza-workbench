@@ -39,6 +39,7 @@ from lza_workbench.workspace.uninstall.models import (
     UninstallPlan,
     UninstallProgress,
     UninstallTarget,
+    compute_uninstall_plan_digest,
 )
 from lza_workbench.workspace.uninstall.retained import (
     delete_selected_retained_resources,
@@ -46,8 +47,47 @@ from lza_workbench.workspace.uninstall.retained import (
 )
 
 
-def _render_inventory(plan: UninstallPlan, options: UninstallOptions) -> None:
+def _render_inventory(
+    plan: UninstallPlan,
+    options: UninstallOptions,
+    *,
+    plan_digest: str | None = None,
+) -> None:
     """Render a tabular overview of discovered stacks and resources."""
+    console.print()
+    if plan_digest:
+        print_kv("Plan Digest", plan_digest)
+    if plan.discovery_findings:
+        console.print()
+        console.print(
+            Panel(
+                f"[bold red]Incomplete Discovery: {len(plan.discovery_findings)} finding(s)[/bold red]\n"
+                "Some accounts, regions, or resources could not be inspected. "
+                "Apply is blocked unless --allow-incomplete-discovery is passed.",
+                border_style="red",
+            )
+        )
+        finding_table = Table(
+            title=f"Discovery Findings ({len(plan.discovery_findings)} total)",
+            show_header=True,
+            header_style="bold red",
+        )
+        finding_table.add_column("Scope", style="bold")
+        finding_table.add_column("Category")
+        finding_table.add_column("Account")
+        finding_table.add_column("Region")
+        finding_table.add_column("Resource")
+        finding_table.add_column("Message")
+        for f in plan.discovery_findings:
+            finding_table.add_row(
+                f.scope,
+                f.category,
+                f.account_id or "-",
+                f.region or "-",
+                f.resource or "-",
+                f.message,
+            )
+        console.print(finding_table)
     console.print()
     console.print(f"[bold]Discovered AWS Accounts:[/bold] {len(plan.accounts)}")
     for acc in plan.accounts:
@@ -242,6 +282,7 @@ def uninstall_command(
     delete_retained_resources: params.DeleteRetainedResources = False,
     skip_installer: params.SkipInstaller = False,
     skip_pipeline: params.SkipPipeline = False,
+    allow_incomplete_discovery: params.AllowIncompleteDiscovery = False,
     dry_run: params.DryRun = False,
     force: params.Force = False,
     interactive: bool = True,
@@ -280,6 +321,7 @@ def uninstall_command(
         delete_retained_resources=delete_retained_resources,
         skip_installer=skip_installer,
         skip_pipeline=skip_pipeline,
+        allow_incomplete_discovery=allow_incomplete_discovery,
     )
 
     target = UninstallTarget.from_workspace(context)
@@ -290,13 +332,21 @@ def uninstall_command(
         execution_context=execution_context,
         options=options,
     )
+    plan_digest = compute_uninstall_plan_digest(plan, options)
 
-    _render_inventory(plan, options)
+    _render_inventory(plan, options, plan_digest=plan_digest)
 
     if options.dry_run:
         print_dry_run_header("lza uninstall")
         console.print("[dim]Dry run complete. No AWS resources or configuration files were changed.[/dim]")
         return
+
+    if plan.discovery_findings and not options.allow_incomplete_discovery:
+        raise LzaError(
+            f"Uninstall blocked: resource discovery reported {len(plan.discovery_findings)} "
+            "incomplete discovery finding(s). Resolve the failures or pass "
+            "--allow-incomplete-discovery to proceed explicitly."
+        )
 
     if plan.total_stacks == 0 and plan.total_s3_buckets == 0:
         print_success("No deployed LZA stacks or resources discovered. Nothing to delete.")
@@ -322,6 +372,7 @@ def uninstall_command(
         execution_context=execution_context,
         plan=plan,
         options=options,
+        expected_plan_digest=plan_digest,
         on_event=on_event,
     )
 

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from lza_workbench.errors import LzaError
 from lza_workbench.infrastructure.aws.cloudformation import (
     delete_cloudformation_stack,
     disable_stack_termination_protection,
@@ -26,6 +27,8 @@ from lza_workbench.workspace.uninstall.models import (
     UninstallProgress,
     UninstallStack,
     UninstallTarget,
+    compute_uninstall_plan_digest,
+    stack_resume_key,
 )
 from lza_workbench.workspace.uninstall.retained import (
     delete_selected_retained_resources,
@@ -53,12 +56,16 @@ def load_or_init_progress(target: UninstallTarget) -> UninstallProgress:
                 completed_at=data.get("completed_at"),
                 status=data.get("status", "IN_PROGRESS"),
                 deleted_stacks=data.get("deleted_stacks", []),
+                deleted_stack_keys=data.get("deleted_stack_keys", []),
                 failed_stacks=data.get("failed_stacks", []),
                 deleted_retained=data.get("deleted_retained", []),
                 failed_retained=data.get("failed_retained", []),
                 deleted_buckets=data.get("deleted_buckets", []),
                 failed_buckets=data.get("failed_buckets", []),
                 retained_resources_remaining=data.get("retained_resources_remaining", []),
+                incomplete_discovery_override=bool(data.get("incomplete_discovery_override", False)),
+                discovery_findings=data.get("discovery_findings", []),
+                plan_digest=data.get("plan_digest"),
                 error=data.get("error"),
             )
         except Exception:
@@ -80,12 +87,16 @@ def save_progress(target: UninstallTarget, progress: UninstallProgress) -> None:
         "completed_at": progress.completed_at,
         "status": progress.status,
         "deleted_stacks": progress.deleted_stacks,
+        "deleted_stack_keys": progress.deleted_stack_keys,
         "failed_stacks": progress.failed_stacks,
         "deleted_retained": progress.deleted_retained,
         "failed_retained": progress.failed_retained,
         "deleted_buckets": progress.deleted_buckets,
         "failed_buckets": progress.failed_buckets,
         "retained_resources_remaining": progress.retained_resources_remaining,
+        "incomplete_discovery_override": progress.incomplete_discovery_override,
+        "discovery_findings": progress.discovery_findings,
+        "plan_digest": progress.plan_digest,
         "error": progress.error,
     }
     atomic_write_text(progress_file, json.dumps(payload, indent=2) + "\n")
@@ -129,6 +140,9 @@ def _delete_single_stack(
 
         delete_cloudformation_stack(client=cfn_client, stack_name=stack.stack_name)
         progress.deleted_stacks.append(stack.stack_name)
+        progress.deleted_stack_keys.append(
+            stack_resume_key(stack.account_id, stack.region, stack.stack_name)
+        )
         save_progress(target, progress)
 
         if on_event:
@@ -158,7 +172,13 @@ def _delete_all_stacks(
     on_event: Callable[[str, str], None] | None = None,
 ) -> None:
     for stack in plan.stacks:
-        if stack.stack_name in progress.deleted_stacks:
+        resume_key = stack_resume_key(stack.account_id, stack.region, stack.stack_name)
+        already_deleted = (
+            resume_key in progress.deleted_stack_keys
+            if progress.deleted_stack_keys
+            else stack.stack_name in progress.deleted_stacks
+        )
+        if already_deleted:
             if on_event:
                 on_event("skip", f"Stack already deleted: {stack.stack_name}")
             continue
@@ -319,6 +339,7 @@ def execute_uninstall(
     plan: UninstallPlan,
     options: UninstallOptions,
     selected_retained_ids: list[str] | None = None,
+    expected_plan_digest: str | None = None,
     on_event: Callable[[str, str], None] | None = None,
 ) -> UninstallProgress:
     """Execute the uninstallation plan step-by-step."""
@@ -327,7 +348,40 @@ def execute_uninstall(
         progress.status = "PREVIEW_DRY_RUN"
         return progress
 
+    actual_digest = compute_uninstall_plan_digest(
+        plan,
+        options,
+        selected_retained_ids=selected_retained_ids,
+    )
+    if expected_plan_digest is not None and actual_digest != expected_plan_digest:
+        raise LzaError(
+            "Uninstall plan digest mismatch: the deletion set changed after review. "
+            "Re-run uninstall preview before executing."
+        )
+
+    if plan.discovery_findings and not options.allow_incomplete_discovery:
+        raise LzaError(
+            f"Uninstall blocked: resource discovery reported {len(plan.discovery_findings)} "
+            "incomplete discovery finding(s). Resolve the failures or pass "
+            "--allow-incomplete-discovery to proceed explicitly."
+        )
+
     target.require_record_dir()
+
+    override_used = bool(plan.discovery_findings and options.allow_incomplete_discovery)
+    progress.incomplete_discovery_override = override_used
+    progress.discovery_findings = [
+        {
+            "scope": f.scope,
+            "category": f.category,
+            "message": f.message,
+            "account_id": f.account_id,
+            "region": f.region,
+            "resource": f.resource,
+        }
+        for f in plan.discovery_findings
+    ]
+    progress.plan_digest = actual_digest
 
     progress.failed_stacks = []
     progress.failed_buckets = []
@@ -350,6 +404,8 @@ def execute_uninstall(
         target,
         discovered_records,
         status="in_progress",
+        incomplete_discovery_override=override_used,
+        discovery_findings_count=len(plan.discovery_findings),
     )
     progress.status = "IN_PROGRESS"
     _populate_retained_progress(progress, retained_records)

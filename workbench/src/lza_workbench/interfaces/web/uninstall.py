@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
@@ -23,6 +24,8 @@ from lza_workbench.workspace.uninstall.models import (
     UninstallOptions,
     UninstallPlan,
     UninstallTarget,
+    compute_uninstall_plan_digest,
+    diff_uninstall_plans,
 )
 from lza_workbench.workspace.uninstall.retained import read_retained_resources_from_state
 
@@ -43,6 +46,8 @@ class UninstallApplyRequest(BaseModel):
     """Payload to apply uninstallation."""
 
     customer_slug_confirmation: str
+    plan_digest: str | None = None
+    allow_incomplete_discovery: bool = False
     regions: list[str] = Field(default_factory=list)
     all_regions: bool = False
     accounts: list[str] = Field(default_factory=list)
@@ -75,6 +80,7 @@ def _serialize_plan(plan: UninstallPlan) -> dict[str, Any]:
         "stacks": [
             {
                 "stackName": s.stack_name,
+                "stackId": s.stack_id or "",
                 "accountId": s.account_id,
                 "accountName": s.account_name,
                 "region": s.region,
@@ -117,12 +123,93 @@ def _serialize_plan(plan: UninstallPlan) -> dict[str, Any]:
         "protectedStacks": plan.protected_stacks,
         "totalS3Buckets": plan.total_s3_buckets,
         "totalRetainedResources": plan.total_retained_resources,
+        "hasDiscoveryFindings": plan.has_discovery_findings,
+        "discoveryFindings": [
+            {
+                "scope": f.scope,
+                "category": f.category,
+                "message": f.message,
+                "accountId": f.account_id,
+                "region": f.region,
+                "resource": f.resource,
+            }
+            for f in plan.discovery_findings
+        ],
     }
 
 
 # Track active uninstall thread to prevent concurrent runs
 _active_uninstall_lock = threading.Lock()
 _is_uninstall_running = False
+_reviewed_plans: dict[Path, tuple[UninstallPlan, UninstallOptions]] = {}
+
+
+def _verify_and_prepare_apply_plan(
+    *,
+    target_dir: Path,
+    target: UninstallTarget,
+    execution_context: Any,
+    options: UninstallOptions,
+    payload: UninstallApplyRequest,
+) -> tuple[UninstallPlan, str]:
+    reviewed_digest = (payload.plan_digest or "").strip()
+    if not reviewed_digest:
+        raise LzaError("Uninstall apply requires a reviewed plan_digest. Run preview first.")
+
+    plan = build_uninstall_plan(
+        target=target,
+        execution_context=execution_context,
+        options=options,
+    )
+    recomputed_digest = compute_uninstall_plan_digest(
+        plan,
+        options,
+        selected_bucket_names=payload.selected_bucket_names,
+        selected_retained_ids=payload.selected_retained_ids,
+    )
+    if recomputed_digest != reviewed_digest:
+        diff_summary = ""
+        reviewed = _reviewed_plans.get(target_dir)
+        if reviewed is not None:
+            reviewed_plan, reviewed_opts = reviewed
+            diff = diff_uninstall_plans(
+                reviewed_plan,
+                plan,
+                reviewed_opts,
+                options,
+                current_bucket_names=payload.selected_bucket_names,
+                current_retained_ids=payload.selected_retained_ids,
+            )
+            parts: list[str] = []
+            if diff["added"]:
+                parts.append(f"added: {', '.join(diff['added'])}")
+            if diff["removed"]:
+                parts.append(f"removed: {', '.join(diff['removed'])}")
+            if parts:
+                diff_summary = f" Differences: {'; '.join(parts)}."
+        raise LzaError(
+            "Uninstall plan digest mismatch: the deletion set changed since preview."
+            f"{diff_summary} Re-run preview before applying."
+        )
+
+    if plan.discovery_findings and not payload.allow_incomplete_discovery:
+        raise LzaError(
+            f"Uninstall blocked: discovery reported {len(plan.discovery_findings)} "
+            "incomplete discovery finding(s). Confirm the incomplete-discovery override "
+            "or resolve the failures first."
+        )
+
+    if payload.delete_s3_buckets and payload.selected_bucket_names is not None:
+        selected_set = set(payload.selected_bucket_names)
+        plan.s3_buckets = [b for b in plan.s3_buckets if b.bucket_name in selected_set]
+
+    final_digest = compute_uninstall_plan_digest(
+        plan,
+        options,
+        selected_bucket_names=payload.selected_bucket_names,
+        selected_retained_ids=payload.selected_retained_ids,
+    )
+    return plan, final_digest
 
 
 def create_uninstall_router(workspace_dir: ActiveWorkspaceContext) -> APIRouter:
@@ -158,10 +245,30 @@ def create_uninstall_router(workspace_dir: ActiveWorkspaceContext) -> APIRouter:
             execution_context=execution_context,
             options=options,
         )
+        _reviewed_plans[target_dir] = (plan, options)
+        default_digest = compute_uninstall_plan_digest(
+            plan,
+            UninstallOptions(
+                dry_run=False,
+                force=True,
+                regions=options.regions,
+                all_regions=options.all_regions,
+                accounts=options.accounts,
+                assume_role_name=options.assume_role_name,
+                profiles_file=options.profiles_file,
+                delete_s3_buckets=False,
+                delete_retained_resources=bool(plan.retained_resources),
+                skip_installer=options.skip_installer,
+                skip_pipeline=options.skip_pipeline,
+            ),
+            selected_bucket_names=[],
+        )
+        serialized = _serialize_plan(plan)
+        serialized["planDigest"] = default_digest
 
         return {
             "success": True,
-            "plan": _serialize_plan(plan),
+            "plan": serialized,
         }
 
     @router.post("/api/uninstall/apply")
@@ -196,6 +303,7 @@ def create_uninstall_router(workspace_dir: ActiveWorkspaceContext) -> APIRouter:
             delete_retained_resources=payload.delete_retained_resources,
             skip_installer=payload.skip_installer,
             skip_pipeline=payload.skip_pipeline,
+            allow_incomplete_discovery=payload.allow_incomplete_discovery,
         )
 
         target = UninstallTarget.from_workspace(context)
@@ -214,6 +322,7 @@ def create_uninstall_router(workspace_dir: ActiveWorkspaceContext) -> APIRouter:
                     plan=plan,
                     options=options,
                     selected_retained_ids=payload.selected_retained_ids,
+                    expected_plan_digest=recomputed_digest,
                 )
             finally:
                 with _active_uninstall_lock:
@@ -221,15 +330,13 @@ def create_uninstall_router(workspace_dir: ActiveWorkspaceContext) -> APIRouter:
 
         try:
             execution_context = resolve_uninstall_execution_context(context.config.aws)
-            plan = build_uninstall_plan(
+            plan, recomputed_digest = _verify_and_prepare_apply_plan(
+                target_dir=target_dir,
                 target=target,
                 execution_context=execution_context,
                 options=options,
+                payload=payload,
             )
-
-            if payload.delete_s3_buckets and payload.selected_bucket_names is not None:
-                selected_set = set(payload.selected_bucket_names)
-                plan.s3_buckets = [b for b in plan.s3_buckets if b.bucket_name in selected_set]
 
             thread = threading.Thread(target=_run_worker, daemon=True)
             thread.start()

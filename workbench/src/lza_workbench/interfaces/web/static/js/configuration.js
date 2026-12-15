@@ -493,7 +493,8 @@ async function openConfigActionModal(container, actionType, onRefresh) {
     `;
 
     try {
-      const applyResult = await applyFn({ overwriteConfirmed: true });
+      const overwriteConfirmed = Boolean(requiresConfirm && chkConfirm?.checked);
+      const applyResult = await applyFn({ overwriteConfirmed });
       let diffSummaryHtml = "";
       if (applyResult.diff && applyResult.diff.total > 0) {
         diffSummaryHtml = `

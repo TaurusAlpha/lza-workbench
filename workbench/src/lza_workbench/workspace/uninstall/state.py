@@ -29,6 +29,8 @@ class UninstallState(BaseModel):
 
     uninstalled_at: datetime | None = None
     status: str | None = None  # "in_progress", "completed", "failed"
+    incomplete_discovery_override: bool = False
+    discovery_findings_count: int = 0
     retained_resources: list[RetainedResourceRecord] = Field(default_factory=list)
 
 

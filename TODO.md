@@ -197,6 +197,14 @@ Planned work:
 
 - [x] Enforce expected-account verification in the CLI and Web entry points before uninstall planning
   and execution. A live AWS identity must match the expected management account from the workspace.
+- [x] Record structured discovery findings during uninstall planning, surface them in CLI and Local
+  GUI previews, block apply while findings exist unless `--allow-incomplete-discovery` or the GUI
+  override checkbox is explicitly confirmed, and persist the override in uninstall state.
+- [x] Bind uninstall execution to a deterministic SHA-256 plan digest over the reviewed deletion
+  set (aborting on drift with added/removed items) and key stack resume by `(account_id, region,
+  stack_name)`.
+- [x] In Local GUI configuration apply (`Pull`/`Push`/`Deploy`), send `overwrite_confirmed=true`
+  only when the user explicitly checks the overwrite confirmation box.
 
 ### `lza config push` and `lza config upload`
 

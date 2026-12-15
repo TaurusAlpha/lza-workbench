@@ -370,3 +370,11 @@ SkipPipeline = Annotated[
     ),
 ]
 
+AllowIncompleteDiscovery = Annotated[
+    bool,
+    typer.Option(
+        "--allow-incomplete-discovery",
+        help="Proceed with uninstallation even when resource discovery reported failures or skipped scopes.",
+    ),
+]
+

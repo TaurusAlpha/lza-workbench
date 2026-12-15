@@ -90,6 +90,8 @@ def write_retained_resources_to_state(
     retained_resources: list[RetainedResourceRecord],
     *,
     status: str | None = None,
+    incomplete_discovery_override: bool | None = None,
+    discovery_findings_count: int | None = None,
 ) -> list[RetainedResourceRecord]:
     """Record or update retained resources in workspace state or record_dir."""
     if isinstance(target_or_workspace_dir, UninstallTarget):
@@ -108,13 +110,16 @@ def write_retained_resources_to_state(
                     list(current_uninstall.retained_resources),
                     retained_resources,
                 )
-                updated_uninstall = current_uninstall.model_copy(
-                    update={
-                        "retained_resources": merged_records,
-                        "status": status or current_uninstall.status or "in_progress",
-                        "uninstalled_at": current_uninstall.uninstalled_at or datetime.now(UTC),
-                    }
-                )
+                update_fields: dict[str, Any] = {
+                    "retained_resources": merged_records,
+                    "status": status or current_uninstall.status or "in_progress",
+                    "uninstalled_at": current_uninstall.uninstalled_at or datetime.now(UTC),
+                }
+                if incomplete_discovery_override is not None:
+                    update_fields["incomplete_discovery_override"] = incomplete_discovery_override
+                if discovery_findings_count is not None:
+                    update_fields["discovery_findings_count"] = discovery_findings_count
+                updated_uninstall = current_uninstall.model_copy(update=update_fields)
                 atomic_write_text(
                     retained_file,
                     updated_uninstall.model_dump_json(indent=2) + "\n",
@@ -132,13 +137,16 @@ def write_retained_resources_to_state(
             list(current_uninstall.retained_resources),
             retained_resources,
         )
-        state.uninstall = current_uninstall.model_copy(
-            update={
-                "retained_resources": merged_result,
-                "status": status or current_uninstall.status or "in_progress",
-                "uninstalled_at": current_uninstall.uninstalled_at or datetime.now(UTC),
-            }
-        )
+        update_fields: dict[str, Any] = {
+            "retained_resources": merged_result,
+            "status": status or current_uninstall.status or "in_progress",
+            "uninstalled_at": current_uninstall.uninstalled_at or datetime.now(UTC),
+        }
+        if incomplete_discovery_override is not None:
+            update_fields["incomplete_discovery_override"] = incomplete_discovery_override
+        if discovery_findings_count is not None:
+            update_fields["discovery_findings_count"] = discovery_findings_count
+        state.uninstall = current_uninstall.model_copy(update=update_fields)
 
     update_workspace_state(workspace_dir, _apply)
     return merged_result
