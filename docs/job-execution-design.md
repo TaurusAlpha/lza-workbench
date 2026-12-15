@@ -2,10 +2,10 @@
 
 This document defines the architecture for requesting LZA operations from the central frontend (`frontend/`) and executing them on an engineer's machine via a local Workbench worker (`lza worker`). Settled constraints:
 
-- The central server (`backend/` + PostgreSQL) keeps the installation registry and job metadata; it never holds AWS credentials or executes AWS operations.
-- The local Workbench worker polls the central server over outbound HTTPS and executes jobs using the engineer's local AWS profile.
-- The mapping `installation_id -> local workspace + AWS profile` remains on the engineer's machine and is never sent to the server.
-- The `lza` CLI remains usable without the server; the Local GUI (`interfaces/web/`) remains until replaced; single administrator for now.
+- **Customer-centric model:** A customer has at most one `ACTIVE` LZA installation (an internal generation with a server-generated ID that is never typed by users). `lza-workspace.yaml`, the UI, and the API paths address `customer_id`. Expectations (`expected_management_account_id`, `expected_home_region`, `expected_installer_stack_name`) are set once at customer registration and copied to each generation; a different account or region means a different customer.
+- **Generation lifecycle:** The server opens the first generation at customer registration; closes it when a confirmed uninstall is reported or when the administrator closes it manually (a vanished stack reported as `ABSENT` is evidence shown to the user and never closes a generation by itself); and opens a new generation automatically when no `ACTIVE` generation exists and a snapshot arrives with a new observed `stack_id`. If an `ACTIVE` generation exists and a snapshot arrives with a different `stack_id`, the server returns `409 Conflict` and asks to close the active generation first.
+- **Credentials & local mapping:** The central server (`backend/` + PostgreSQL) keeps the customer registry and job metadata; it never holds AWS credentials or executes AWS operations. The local Workbench worker polls over outbound HTTPS and executes using the engineer's local AWS profile. The mapping `customer_id -> local workspace + AWS profile` remains on the engineer's machine and is never sent to the server.
+- **Destructive operations & interfaces:** Destructive operations (deleting customer resources; currently only uninstall) are not worker jobs—the web UI runs a read-only plan job and hands the engineer `lza uninstall --plan-digest <digest>` for terminal execution. The `lza` CLI remains usable without the server; the Local GUI (`interfaces/web/`) remains until replaced; single administrator for now.
 
 ---
 
@@ -71,7 +71,7 @@ This document defines the architecture for requesting LZA operations from the ce
 
 | Defect | Where | Interfaces affected | Severity | What a fix must guarantee |
 |---|---|---|---|---|
-| 1. Process-global active workspace & uninstall lock | `interfaces/web/{app,context,status,uninstall}.py` | Local GUI | High | Scope all workspace context, caches, preparations, and execution locks to `installation_id` (and job ID), never process globals. |
+| 1. Process-global active workspace & uninstall lock | `interfaces/web/{app,context,status,uninstall}.py` | Local GUI | High | Scope all workspace context, caches, preparations, and execution locks to `customer_id` (and job ID), never process globals. |
 | 2. Unconditional overwrite consent in config apply | `interfaces/web/static/js/configuration.js`, `configuration/{pull,push}.py` | Local GUI (consent); CLI (digest binding) | High | Send `overwrite_confirmed=true` only when explicitly checked; bind apply to a preview digest so new conflicts abort apply. |
 | 3a. Uninstall hides partial discovery failures | `workspace/uninstall/inventory.py` | CLI & Local GUI | Critical | Surface per-account/region/API discovery failures explicitly in the plan; block unconfirmed apply when scope discovery is incomplete. |
 | 3b. Uninstall rebuilds deletion set after confirmation | `interfaces/web/uninstall.py`, `workspace/uninstall/executor.py` | Local GUI (rebuild); CLI & Local GUI (resume key) | Critical | Bind execution to the confirmed `plan_digest` and exact `(account_id, region, stack_name)` / bucket / retained-resource tuples; abort on drift; key resume by `(account_id, region, stack_name)`. |
@@ -89,14 +89,15 @@ This document defines the architecture for requesting LZA operations from the ce
   2. **Linked `plan` -> `apply` job pair with per-step records (`job_steps`):** Preview/plan is a completed read-only job producing a durable plan record; apply is a separate job referencing `plan_id` + `plan_digest`.
   3. **In-memory saga on worker:** Multi-step state held in worker memory only.
 - **Recommendation & reason:** **Option 2 (linked `plan` -> `apply` jobs with `job_steps`).** Keeping confirmation between two discrete jobs avoids holding server locks or worker leases across indefinite human review. Recording `job_steps` on the server solves Risk 5 cleanly: `config.deploy` records `push_config=succeeded` and `start_pipeline=failed` with `status=partially_completed`.
+- **Customer & generation scoping:** Jobs address `customer_id` (and the server attaches the customer's current `ACTIVE` internal `generation_id` when relevant).
 - **States:**
   - Job states: `queued`, `claimed`, `running`, `succeeded`, `failed`, `partially_completed`, `interrupted`, `cancelled`, `expired`.
   - Step states (`job_steps`): `pending`, `running`, `succeeded`, `failed`, `skipped`.
   - Step fields: `step_name`, `step_order`, `status`, `started_at`, `finished_at`, `output_summary`, `error_code`, `error_message`.
 - **Idempotency & retry:**
-  - Enqueue accepts client `idempotency_key` enforced via unique index on `(installation_id, idempotency_key)`.
+  - Enqueue accepts client `idempotency_key` enforced via unique index on `(customer_id, idempotency_key)`.
   - Read-only jobs retry by creating a new job (`retry_of_job_id`).
-  - Mutating/destructive jobs **never** implicitly repeat completed steps. A `partially_completed` `config.deploy` offers an explicit follow-up `pipeline.start` job; an `interrupted` job requires a fresh `plan` (or explicit `uninstall.resume` bound to durable progress) rather than automatic re-run.
+  - Mutating jobs **never** implicitly repeat completed steps. A `partially_completed` `config.deploy` offers an explicit follow-up `pipeline.start` job; an `interrupted` job requires a fresh `plan` rather than automatic re-run.
 - **Failure modes:**
   - Worker crashes mid-step: lease expires, job becomes `interrupted`, unconfirmed step status remains `running`/`pending`, preventing blind retry.
   - Duplicate click in frontend: `idempotency_key` returns the existing job instead of enqueuing a second mutation.
@@ -109,48 +110,49 @@ This document defines the architecture for requesting LZA operations from the ce
   3. **Outbound WebSockets.**
 - **Recommendation & reason:** **Option 1 (HTTPS short-polling with lease + heartbeat).** It matches the existing `httpx2` outbound HTTPS pattern in `interfaces/agent/publication.py`, works behind corporate proxies/NAT without stateful connection management in FastAPI/Uvicorn, and keeps latency under 5 seconds for interactive operations.
 - **Protocol details:**
-  - **Claim & lease:** `POST /api/v1/worker/jobs/claim` sends `worker_id`, `worker_label`, `protocol_version`, `workbench_version`, `installation_ids[]`, `allowed_job_types[]`. Server atomically claims the oldest eligible `queued` job (`FOR UPDATE SKIP LOCKED`) and returns `job_id`, `lease_token`, `lease_expires_at` (60s TTL), and job payload.
+  - **Claim & lease:** `POST /api/v1/worker/jobs/claim` sends `worker_id`, `worker_label`, `protocol_version`, `workbench_version`, `customer_ids[]`, `allowed_job_types[]` (read-only and non-destructive mutating jobs only). Server atomically claims the oldest eligible `queued` job (`FOR UPDATE SKIP LOCKED`) and returns `job_id`, `lease_token`, `lease_expires_at` (60s TTL), and job payload.
   - **Heartbeat & progress:** `POST /api/v1/worker/jobs/{job_id}/heartbeat` every 20s with `lease_token` and optional `step_name`, `progress_current`, `progress_total`, `message`.
   - **Log streaming:** Append-only `POST /api/v1/worker/jobs/{job_id}/logs` with `lease_token`, `seq` (monotonic int), `stream` (`stdout`/`stderr`/`event`), `chunk` (max 32 KiB/request, 1 MiB/job cap), `timestamp`. Worker redacts secrets/paths before upload; server scrubs again on intake.
   - **Completion:** `POST /api/v1/worker/jobs/{job_id}/complete` with `lease_token`, terminal `status`, `steps[]`, `result_summary`, `plan_record` (for plan jobs), `error_code`, `error_summary`. Idempotent on `(job_id, lease_token)`.
-  - **Crash detection:** Server sweeper marks `claimed`/`running` jobs with `lease_expires_at < now()` as `interrupted`, releases any installation lock, and rejects late heartbeats/completions with `409 Conflict` (`LEASE_EXPIRED`).
+  - **Crash detection:** Server sweeper marks `claimed`/`running` jobs with `lease_expires_at < now()` as `interrupted`, releases the per-customer lock, and rejects late heartbeats/completions with `409 Conflict` (`LEASE_EXPIRED`).
   - **Identity & auth:** Single-admin phase uses `REGISTRY_ADMIN_TOKEN` bearer auth (via `load_registry_token`) plus client-supplied `worker_id` (UUID) and `worker_label`. Multi-worker phase replaces shared bearer auth with per-worker scoped tokens bound to `(worker_id, owner_user_id)`, separate from web SSO/OIDC user sessions.
   - **Version compatibility:** `protocol_version: 1` and `supported_job_types: {job_type: schema_version}` sent on claim; server skips jobs whose `job_schema_version` the worker does not support. Dual Pydantic models + contract test follow `docs/registry-contract.md`.
 - **Failure modes:**
-  - Network blip > 60s during long CloudFormation/uninstall run: lease expires and server marks `interrupted`; worker receives `409` on next heartbeat, aborts further local steps cleanly, and logs local audit state.
+  - Network blip > 60s during long CloudFormation run: lease expires and server marks `interrupted`; worker receives `409` on next heartbeat, aborts further local steps cleanly, and logs local audit state.
   - Oversized log flood from CodeBuild diagnostics: worker truncates at 1 MiB/job and marks `logs_truncated=true`.
 
 ### 3. Confirmation Model
 
 - **Options:**
   1. **Boolean `overwrite_confirmed` flag on apply** (current Local GUI pattern).
-  2. **Server-stored `job_plans` record with canonical `plan_digest` + `expires_at`, verified by worker before apply.**
-  3. **Interactive-only confirmation on worker terminal without web plan binding.**
-- **Recommendation & reason:** **Option 2 (canonical `plan_digest` + expiry, plus typed confirmation for destructive ops).** It directly eliminates Risks 2 and 3 while keeping web review and local execution cleanly separated.
+  2. **Server-stored `job_plans` record with Workbench-computed `plan_digest` + `expires_at` for non-destructive mutating jobs, and terminal-only CLI hand-off (`--plan-digest`) for destructive operations.**
+  3. **Worker execution of destructive jobs with interactive terminal acceptance.**
+- **Recommendation & reason:** **Option 2.** Non-destructive mutating jobs get safe web review bound to a Workbench-computed digest, while destructive operations (deleting customer resources; currently only uninstall) stay out of the worker entirely and require direct engineer execution in the terminal.
 - **Contract:**
-  - A `*.plan` / `*.prepare` job persists a `job_plans` row: `plan_id`, `installation_id`, `job_type`, `plan_digest` (SHA-256 of canonical JSON of target account/region, exact resource list, parameter diffs, and risk/confirmation flags), `plan_summary`, `requires_typed_confirmation`, and `expires_at` (15m for config/installer; 30m for uninstall).
-  - Enqueueing `*.apply` requires `plan_id` and `plan_digest` (plus `typed_confirmation == customer_slug` for `uninstall.apply` and `installer.deploy` `ROLLBACK_COMPLETE` replacement). Server records `confirmed_by`, `confirmed_at`, and rejects expired or mismatched plans (`409`/`422`).
-  - Before mutating AWS or local files, the worker re-derives the current plan/assessment and computes its digest. If `recomputed_digest != plan_digest`, the worker refuses execution with `PLAN_DRIFT` and marks the job `failed`.
-  - **Actor separation:** Web user confirms (`confirmed_by` in `job_plans` / `jobs`); worker owner executes (`executed_by_worker_id`).
+  - **Digest ownership:** `plan_digest` is defined and computed **only** by Workbench (`workspace/uninstall/models.py` and feature plan modules). The server stores and displays `plan_digest` and **never** computes it.
+  - **Non-destructive mutating worker jobs:** A `*.plan` / `*.prepare` job persists a `job_plans` row: `plan_id`, `customer_id`, `job_type`, `plan_digest`, `plan_summary`, and `expires_at` (15m for config/installer). Enqueueing `*.apply` requires `plan_id` and `plan_digest`. Server records `confirmed_by`, `confirmed_at`, and rejects expired or mismatched plans (`409`/`422`). Before mutating AWS or local files, the worker re-derives the current plan/assessment and computes its digest; if `recomputed_digest != plan_digest`, the worker aborts with `PLAN_DRIFT` and marks the job `failed`.
+  - **Destructive operations (currently only uninstall):** Destructive operations are **not** worker jobs. The web UI runs the read-only `uninstall.plan` job, displays the reviewed plan, `plan_digest`, and any discovery findings, and hands the engineer `lza uninstall --plan-digest <digest>` to run in their own terminal. The CLI re-derives the plan locally, aborts on any difference, enforces discovery-findings rules and typed `customer_slug` confirmation, executes locally, and reports the outcome when the server is reachable.
+  - **Open question for owner:** Whether `installer.deploy` replacing a stack from `ROLLBACK_COMPLETE` is treated as destructive (terminal-only) or a worker job remains open.
+  - **Actor separation:** Web user confirms (`confirmed_by` in `job_plans` / `jobs`); worker owner executes non-destructive jobs (`executed_by_worker_id`), and the engineer executes destructive operations directly in their terminal.
 - **How this closes Risks 2 and 3:**
   - **Risk 2:** The `config.pull.prepare` / `config.push.prepare` plan hashes `requires_confirmation` and `confirmation_reason`. If no warning existed at preview, `overwrite_confirmed` is `false`. If a local edit or remote change introduces a conflict before apply, `recomputed_digest` differs and the worker aborts with `PLAN_DRIFT`.
-  - **Risk 3:** `uninstall.plan` fails or flags `discovery_complete=false` when any account/region/API fails; `uninstall.apply` rejects incomplete plans unless explicit force-scope override is confirmed, hashes the exact `(account_id, region, stack_name)`, `s3_bucket`, and `(account_id, region, resource_type, physical_id)` tuples into `plan_digest`, and executes only the reviewed set.
+  - **Risk 3:** `uninstall.plan` surfaces structured `discovery_findings` when any account/region/API fails and computes `plan_digest` over the exact `(account_id, region, stack_name, stack_id)`, `s3_bucket`, and `(account_id, region, resource_type, physical_id)` deletion set. Because `uninstall.apply` does not exist on the worker, the server can never execute a rebuilt deletion set; the engineer runs `lza uninstall --plan-digest <digest>` in their terminal, which re-derives locally, aborts on drift, blocks on incomplete discovery unless `--allow-incomplete-discovery` is explicitly passed, and keys resume by `(account_id, region, stack_name)`.
 - **Failure modes:**
   - Plan expires while engineer reviews: apply is rejected (`PLAN_EXPIRED`); user re-runs preview.
-  - Legitimate background change between plan and apply: `PLAN_DRIFT` aborts safely without partial mutation.
+  - Legitimate background change between plan and apply (or before terminal `lza uninstall --plan-digest`): `PLAN_DRIFT` aborts safely without partial mutation.
 
 ### 4. Concurrency
 
 - **Options:**
-  1. **Queue multiple mutating jobs per installation and serialize on worker.**
-  2. **Server-side exclusive mutating lock per installation (partial unique index), concurrent read-only jobs, `409 Conflict` on overlapping mutation.**
-  3. **Global single-job lock across all installations.**
-- **Recommendation & reason:** **Option 2 (per-installation mutating lock with `409 Conflict`).** Queuing a second mutation before the first finishes is dangerous when the second mutation's `plan_digest` was computed before the first ran. Read-only jobs (`status.publish`, `pipeline.snapshot`, `*.plan`) do not mutate state and run concurrently.
+  1. **Queue multiple mutating jobs per customer and serialize on worker.**
+  2. **Server-side exclusive mutating lock per customer (partial unique index), concurrent read-only jobs, `409 Conflict` on overlapping mutation.**
+  3. **Global single-job lock across all customers.**
+- **Recommendation & reason:** **Option 2 (per-customer mutating lock with `409 Conflict`).** Queuing a second mutation before the first finishes is dangerous when the second mutation's `plan_digest` was computed before the first ran. Read-only jobs (`status.publish`, `pipeline.snapshot`, `*.plan`) do not mutate state and run concurrently.
 - **Mechanics:**
-  - PostgreSQL partial unique index on `jobs(installation_id)` where `job_class IN ('mutating', 'destructive') AND status IN ('queued', 'claimed', 'running')`. Concurrent mutating enqueue fails immediately with `409 Conflict` citing the active `job_id`.
+  - PostgreSQL partial unique index on `jobs(customer_id)` where `job_class = 'mutating' AND status IN ('queued', 'claimed', 'running')`. Concurrent mutating enqueue fails immediately with `409 Conflict` citing the active `job_id`.
   - Lease expiry transitions a crashed mutating job to `interrupted`, releasing the index lock so recovery or a fresh plan can proceed.
   - Worker also acquires local `state_file_lock` (`workspace/persistence.py`) around `.lza/state.json` writes.
-  - **Direct CLI operations:** The server cannot lock standalone CLI runs. If a CLI change alters local files, Git, S3, or AWS between a web `plan` and `apply`, the worker's `plan_digest` re-derivation catches the drift and aborts. AWS changes made directly via CLI surface in **Observed Changes** (`actor: "unknown"` unless correlated via Topic 9).
+  - **Direct CLI operations:** The server cannot lock standalone CLI runs (including terminal `lza uninstall --plan-digest`). If a CLI change alters local files, Git, S3, or AWS between a web `plan` and `apply`, the worker's `plan_digest` re-derivation catches the drift and aborts. AWS changes made directly via CLI surface in **Observed Changes** (`actor: "unknown"` unless correlated via Topic 9).
 - **Failure modes:**
   - Stale browser tab tries to submit a second deploy: `409 Conflict` prevents duplicate execution.
   - CLI `lza config push` runs concurrently with a worker `config.push`: `state_file_lock` serializes `.lza/state.json`; remote S3/Git race is caught by ETag/Git fast-forward check.
@@ -161,40 +163,40 @@ This document defines the architecture for requesting LZA operations from the ce
   1. **Auto-scan a root directory for `lza-workspace.yaml` files on worker startup.**
   2. **Explicit local mapping file `~/.config/lza-workbench/worker.yaml` (mode `0600`) managed via `lza worker bind`.**
   3. **Store workspace paths on the central server.** (Rejected by settled constraints.)
-- **Recommendation & reason:** **Option 2 (`~/.config/lza-workbench/worker.yaml`, mode `0600`).** Multiple workspaces on disk can link to the same `installation_id`; explicit binding avoids ambiguous directory scans and keeps local paths and AWS profiles strictly off the server (matching `registry-token` permissions in `workspace/registry_credentials.py`).
+- **Recommendation & reason:** **Option 2 (`~/.config/lza-workbench/worker.yaml`, mode `0600`).** Multiple workspaces on disk can link to the same `customer_id`; explicit binding avoids ambiguous directory scans and keeps local paths and AWS profiles strictly off the server (matching `registry-token` permissions in `workspace/registry_credentials.py`).
 - **Mapping & verification:**
-  - `worker.yaml` stores `worker_id`, `worker_label`, `registry_url`, `default_allowed_job_types[]`, and `installations: {installation_id: {workspace_dir, aws_profile?, role_arn?, allowed_job_types?}}`.
-  - Before every AWS-touching job, the worker loads `lza-workspace.yaml`, checks `registry.installation_id == job.installation_id`, checks `aws.account_id == job.expected_management_account_id` and `aws.region == job.expected_home_region`, resolves `AwsExecutionContext`, and calls `verify_customer_aws_context()` (`workspace/target_verification.py`).
-  - **Server job payload allowlist:** `job_id`, `installation_id`, `customer_id`, `job_type`, `job_schema_version`, `job_class`, `expected_management_account_id`, `expected_home_region`, `expected_installer_stack_name`, `plan_id`, `plan_digest`, `parameters` (allowlisted domain fields only). **Never** AWS profiles, role ARNs, credentials, tokens, or local filesystem paths.
+  - `worker.yaml` stores `worker_id`, `worker_label`, `registry_url`, `default_allowed_job_types[]`, and `customers: {customer_id: {workspace_dir, aws_profile?, role_arn?, allowed_job_types?}}`.
+  - Before every AWS-touching job, the worker loads `lza-workspace.yaml`, checks `registry.customer_id == job.customer_id`, checks `aws.account_id == job.expected_management_account_id` and `aws.region == job.expected_home_region`, resolves `AwsExecutionContext`, and calls `verify_customer_aws_context()` (`workspace/target_verification.py`).
+  - **Server job payload allowlist:** `job_id`, `customer_id`, `generation_id` (server-internal active generation, optional), `job_type`, `job_schema_version`, `job_class`, `expected_management_account_id`, `expected_home_region`, `expected_installer_stack_name`, `plan_id`, `plan_digest`, `parameters` (allowlisted domain fields only). **Never** AWS profiles, role ARNs, credentials, tokens, or local filesystem paths.
 - **Failure modes:**
-  - Unbound `installation_id`: worker only claims `installation_ids` present in `worker.yaml`, so unmapped installations stay `queued` until a bound worker polls (or surface "no eligible worker online").
+  - Unbound `customer_id`: worker only claims `customer_ids` present in `worker.yaml`, so unmapped customers stay `queued` until a bound worker polls (or surface "no eligible worker online").
   - Wrong AWS SSO session active locally: `verify_customer_aws_context()` fails immediately before any AWS read/write; job fails with `AWS_CONTEXT_MISMATCH`.
 
 ### 6. Trust Boundary
 
 - **Threat:** A compromised, misconfigured, or buggy central server enqueues unauthorized mutating or destructive jobs targeting customer AWS accounts.
 - **Safeguards evaluated:**
-  1. **Worker-side job-type allowlist:** `worker.yaml` defaults to read-only job types (`status.publish`, `pipeline.snapshot`, `pipeline.diagnostics`, `*.plan`). Server cannot force a worker to run a class not enabled locally.
-  2. **Local terminal acceptance for destructive jobs:** Worker pauses before executing `destructive` jobs (`uninstall.apply`, `installer.deploy` stack replacement) and requires interactive confirmation on the worker's local terminal displaying `job_id`, `customer_slug`, `expected_management_account_id`, `plan_digest`, and resource counts.
-  3. **Worker-side `plan_digest` verification & target pinning:** Worker refuses any `apply` job whose `plan_digest` does not match local/AWS re-derivation or whose target account/region mismatches `lza-workspace.yaml` and `verify_customer_aws_context()`.
+  1. **No destructive worker jobs:** The worker never accepts or implements destructive jobs (deleting customer resources; currently only uninstall), removing remote-triggered deletion from the worker attack surface entirely.
+  2. **Worker-side job-type allowlist:** `worker.yaml` defaults to read-only job types (`status.publish`, `pipeline.snapshot`, `pipeline.diagnostics`, `*.plan`). Server cannot force a worker to run a job type not enabled locally.
+  3. **Workbench-only `plan_digest` verification & target pinning:** Worker refuses any `apply` job whose `plan_digest` does not match local/AWS re-derivation or whose target account/region mismatches `lza-workspace.yaml` and `verify_customer_aws_context()`.
 - **Recommendation & minimum for first release:**
   - **Minimum for first slice (`status.publish`):** Strict worker-side `allowed_job_types` defaulting to `["status.publish"]`, `verify_customer_aws_context()` target pinning, HTTPS-only non-loopback transport, and `0600` file-permission checks on `worker.yaml` and `registry-token`.
-  - **Required before any destructive job ships:** Local terminal acceptance for `destructive` jobs + `plan_digest` verification.
+  - **Open question for owner:** Whether `installer.deploy` replacing a stack from `ROLLBACK_COMPLETE` requires terminal-only execution or a worker safeguard remains to be decided before Phase 4.
 - **Failure modes:**
-  - Compromised server injects `uninstall.apply` during read-only rollout: worker refuses to claim or execute it (`JOB_TYPE_NOT_ALLOWED`).
+  - Compromised server injects an unapproved or destructive job type: worker refuses to claim or execute it (`JOB_TYPE_NOT_ALLOWED`).
 
 ### 7. Observation Versus Persistence
 
 - **Options:**
-  1. **Keep incidental `.lza/state.json` writes inside `get_root_status_workflow` and template writes inside `get_installer_parameters_schema`.**
-  2. **Make all status and plan/preview workflows pure read-only by default; restrict local disk writes to explicit mutating/sync operations.**
-- **Recommendation & reason:** **Option 2 (pure read-only observation by default).** This closes Risk 4 across CLI, Local GUI, and worker jobs, prevents 45-second background polling from mutating workspace state, and makes `status.publish` safe to run concurrently.
-- **Changes required:**
-  - `get_root_status_workflow` (`status/observer.py`): default `persist_observations: bool = False`; worker and read-only status calls never write `.lza/state.json`.
-  - `get_installer_parameters_schema` (`installer/initialize.py`) and `plan_installer_workflow` (`installer/plan.py`): read packaged/cached templates in-memory without downloading or rewriting workspace or `/tmp` files during reads/previews.
+  1. **Keep incidental `.lza/state.json` writes in `get_root_status_workflow` for all callers.**
+  2. **Disable `.lza/state.json` writes everywhere by default.**
+  3. **Keep `.lza/state.json` as the local cache, offline status source, and uninstall resume journal; keep current CLI/Local GUI behavior by default (`persist_observations: bool = True`), and pass `persist_observations=False` on agent and worker paths.**
+- **Recommendation & reason:** **Option 3.** `.lza/state.json` remains the local cache, offline status fallback, and durable journal for resuming interrupted uninstalls. The server never writes to `.lza/state.json` and there is no two-way sync: data flows **one way** from the engineer's machine to the server, with a local outbox for unsent snapshots and operation results when the server is unreachable (a later item, not the first slice).
+- **First-slice reuse:** `interfaces/agent/publication.py` already collects status using an explicit `CustomerEnvironmentTarget` (`workspace_dir=None`), which skips `.lza/state.json` writes. Adding `persist_observations: bool = True` to `get_root_status_workflow` (`status/observer.py`) preserves existing CLI and Local GUI behavior while letting the agent and worker enforce read-only execution (`persist_observations=False`), and the first slice reuses `interfaces/agent/publication.py` directly.
+- **Template reads:** `get_installer_parameters_schema` (`installer/initialize.py`) and `plan_installer_workflow` (`installer/plan.py`) should read templates without modifying workspace files during read/preview jobs.
 - **Operations that legitimately update local state:**
-  - Local setup/maintenance: `lza init`, `lza import`, `config.init`, `uninstall.reset`.
-  - Explicit mutating/destructive jobs: `installer.settings.save`, `installer.settings.reset`, `installer.import`, `installer.deploy`, `config.pull`, `config.push`, `config.deploy`, `pipeline.start`, `uninstall.apply`.
+  - Local setup/maintenance: `lza init`, `lza import`, `config.init`, `lza uninstall` (including `uninstall.reset`).
+  - Explicit mutating worker jobs: `installer.settings.save`, `installer.settings.reset`, `installer.import`, `installer.deploy`, `config.pull`, `config.push`, `config.deploy`, `pipeline.start`.
 - **Reporting:** Mutating job results include `local_state_updated: bool` and `local_state_summary: list[str]` (logical section names such as `["configuration.last_push", "pipelines.configuration"]`, never filesystem paths).
 - **Failure modes:**
   - `.lza/state.json` write fails after AWS mutation succeeds: worker marks job `partially_completed` / `succeeded_with_warning` and reports the local persistence error without hiding the AWS execution ID.
@@ -206,10 +208,10 @@ This document defines the architecture for requesting LZA operations from the ce
   2. **Store structured job/step metadata, allowlisted parameters/results, sanitized error summaries, and redacted bounded log chunks with TTL.**
 - **Recommendation & reason:** **Option 2.** Operational debugging needs logs and errors, but raw AWS/env output can leak credentials, local paths, or customer data.
 - **Storage & retention policy:**
-  - **Stored:** `job_id`, `installation_id`, `job_type`, `job_class`, `status`, `plan_id`, `plan_digest`, `confirmed_by`, `executed_by_worker_id`, `steps[]`, allowlisted `parameters` and `result_summary`, classified `error_code`, sanitized `error_summary` (≤500 chars), and `job_logs` chunks (`seq`, `stream`, `chunk`, `created_at`; 32 KiB/chunk, 1 MiB/job cap).
+  - **Stored:** `job_id`, `customer_id`, `generation_id` (internal), `job_type`, `job_class`, `status`, `plan_id`, `plan_digest`, `confirmed_by`, `executed_by_worker_id`, `steps[]`, allowlisted `parameters` and `result_summary`, classified `error_code`, sanitized `error_summary` (≤500 chars), and `job_logs` chunks (`seq`, `stream`, `chunk`, `created_at`; 32 KiB/chunk, 1 MiB/job cap).
   - **Redaction (worker before send + server defense-in-depth):** Strip AWS access keys (`AKIA...`/`ASIA...`), STS session tokens, `Authorization: Bearer` values, caller IAM user/role ARNs, local filesystem paths (`/Users/...`, `C:\...`), and AWS profile names.
-  - **Retention:** `job_logs` pruned after **30 days**; structured `jobs` / `job_steps` / `job_plans` metadata retained for **180–365 days** (or installation lifetime).
-  - **Difference from snapshots:** Snapshots (`docs/registry-contract.md`) are permanent, strictly allowlisted AWS resource observations with zero logs or raw errors, used to derive installation freshness and **Observed Changes**. Jobs are operational audit records and never directly alter installation resource state except by triggering a `status.publish` snapshot.
+  - **Retention:** `job_logs` pruned after **30 days**; structured `jobs` / `job_steps` / `job_plans` metadata retained for **180–365 days** (or customer/generation lifetime).
+  - **Difference from snapshots:** Snapshots (`docs/registry-contract.md`) are permanent, strictly allowlisted AWS resource observations with zero logs or raw errors, used to derive customer active-generation freshness and **Observed Changes**. Jobs are operational audit records and never directly alter customer resource state except by triggering a `status.publish` snapshot.
 - **Failure modes:**
   - Novel secret format in tool stderr: server-side regex scrubber catches common token patterns; worker avoids printing `os.environ` or raw boto3 debug headers.
 
@@ -217,74 +219,96 @@ This document defines the architecture for requesting LZA operations from the ce
 
 - **Options:**
   1. **Never report standalone CLI operations to the server.**
-  2. **Optional, best-effort, non-blocking operation report (`POST /api/v1/installations/{installation_id}/operations`) when `registry` link and token are configured.**
+  2. **Optional, best-effort, non-blocking operation report (`POST /api/v1/customers/{customer_id}/operations`) when `registry` link and token are configured (deferred past the first slice; pairs with the one-way local outbox).**
   3. **Require server reachability before running CLI mutations.** (Rejected by settled constraint: CLI stays usable without server.)
-- **Recommendation & reason:** **Option 2 (best-effort, non-blocking reporting with `--no-report` opt-out).** It enables correlating **Observed Changes** with CLI actions without ever blocking offline or air-gapped CLI usage.
-- **Reported payload fields:** `operation_id` (UUID), `source: "cli"`, `installation_id`, `operation_type` (e.g., `config.deploy`, `installer.deploy`, `uninstall.apply`), `status` (`succeeded`/`failed`/`partially_completed`), `started_at`, `finished_at`, `workbench_version`, and `correlation_ids` (`pipeline_execution_id`, `stack_id`, `s3_etag`, `s3_version_id`, `git_commit_sha`).
-- **Correlation with Observed Changes:** Backend matches an `operation` to an **Observed Change** only when `installation_id` matches and concrete evidence agrees (e.g., matching `pipeline_execution_id` or `stack_id`). Nearby timestamps alone remain circumstantial; **Observed Changes** stays an independent record of what AWS reported.
+- **Recommendation & reason:** **Option 2 (best-effort, non-blocking reporting with `--no-report` opt-out, deferred past the first slice).** It enables correlating **Observed Changes** with CLI actions—and lets a confirmed `lza uninstall --plan-digest <digest>` close the customer's `ACTIVE` generation—without ever blocking offline or air-gapped CLI usage.
+- **Reported payload fields:** `operation_id` (UUID), `source: "cli"`, `customer_id`, `operation_type` (e.g., `config.deploy`, `installer.deploy`, `uninstall`), `status` (`succeeded`/`failed`/`partially_completed`), `started_at`, `finished_at`, `workbench_version`, and `correlation_ids` (`pipeline_execution_id`, `stack_id`, `s3_etag`, `s3_version_id`, `git_commit_sha`).
+- **Correlation with Observed Changes:** Backend matches an `operation` to an **Observed Change** only when `customer_id` matches and concrete evidence agrees (e.g., matching `pipeline_execution_id` or `stack_id`). Nearby timestamps alone remain circumstantial; **Observed Changes** stays an independent record of what AWS reported.
 - **Failure modes:**
-  - Registry unreachable or token expired during CLI run: CLI logs a dim one-line warning and exits with the local operation's real status.
+  - Registry unreachable or token expired during CLI run: CLI queues the report in the local outbox (once implemented) or logs a dim one-line warning and exits with the local operation's real status.
 
 ### 10. Job Catalog and Migration Order
 
-Classification: **R** = Read-only, **M** = Mutating, **D** = Destructive.
+Classification: **R** = Read-only, **M** = Mutating, **D** = Destructive (terminal-only, never a worker job).
 
 | Action / Job type | Class | Needs local files | Needs interactive input | Server-requestable? | Migration phase |
 |---|---|---|---|---|---|
-| Browse installations, status, observed changes | R | No | No | Existing registry | Already live |
+| Browse customers, active generation status, observed changes | R | No | No | Existing registry | Already live |
 | Browser UI actions (theme, nav, copy, recents) | R / Browser M | No | Browser only | No (browser) | Already live |
 | Workspace `init` / `import` / `open` | R / M | Yes (new/existing dir) | Yes (paths, profile) | No (local setup) | Stays local |
 | `uninstall.reset` (delete local progress file) | D (local) | Yes (`.lza/`) | Confirmation | No (local maintenance) | Stays local |
 | `config.init` (initial scaffold) | M / D (`--force`) | Yes (local dir) | Template choice | No (local setup) | Stays local |
-| `status.publish` ("publish status now") | R | Yes (`lza-workspace.yaml`) | No | Yes | **Phase 0 (First slice)** |
+| `status.publish` ("publish status now") | R | Optional (explicit target) | No | Yes | **Phase 0 (First slice)** |
 | `pipeline.snapshot` / `pipeline.diagnostics` | R | No (explicit target + exec ID) | No | Yes | **Phase 1** |
 | `status.overview` / `status.installer` / `status.config` | R | Yes (workspace + Git) | No | Yes | **Phase 2** |
 | `installer.plan` | R | Yes (template + config) | No | Yes | **Phase 2** |
 | `config.pull.prepare` / `config.push.prepare` | R | Yes (config dir + Git) | No | Yes | **Phase 2** |
-| `uninstall.plan` (with complete-scope reporting) | R | Optional (`global-config.yaml`) | Scope options | Yes | **Phase 2** |
+| `uninstall.plan` (with complete-scope reporting & digest) | R | Optional (`global-config.yaml`) | Scope options | Yes | **Phase 2** |
 | `installer.settings.save` / `installer.settings.reset` | M | Yes (`lza-workspace.yaml`) | Form values / confirm | Yes | **Phase 3** |
 | `config.pull.apply` / `config.push.apply` | M | Yes (config dir + Git) | Conditional confirm | Yes | **Phase 3** |
 | `config.deploy` (push + pipeline start) | M | Yes (config dir + Git) | Conditional confirm | Yes | **Phase 3** |
 | `pipeline.start` (standalone / recovery) | M | Optional | Override if active | Yes | **Phase 3** |
 | `installer.import` | M | Yes (`lza-workspace.yaml`) | Confirm | Yes | **Phase 4** |
-| `installer.deploy` | M (D on `ROLLBACK_COMPLETE`) | Yes (template + config) | Plan + typed confirm if D | Yes | **Phase 4** |
-| `uninstall.apply` (+ registry installation close) | D | Yes (workspace + progress) | Plan + typed slug + local accept | Yes | **Phase 5** |
+| `installer.deploy` *(open question on `ROLLBACK_COMPLETE` replacement)* | M (D on `ROLLBACK_COMPLETE`) | Yes (template + config) | Plan + confirm | Yes (or terminal if D) | **Phase 4** |
+| `lza uninstall --plan-digest <digest>` (after `uninstall.plan`) | D | Yes (workspace + progress) | Typed slug + findings override | **No (CLI terminal hand-off)** | **Phase 5** |
+
+- **Phase 5 (Uninstall hand-off & generation closure):** The web UI runs `uninstall.plan` (Phase 2), displays the reviewed plan, `plan_digest`, and any `discovery_findings`, and prints `lza uninstall --plan-digest <digest>` for the engineer to run in their terminal. When the confirmed terminal uninstall completes and reports its outcome (or the administrator closes the generation manually), the server closes the customer's `ACTIVE` generation.
 
 ### 11. The First Slice: Framework + `status.publish`
 
-- **Scope:** Minimal job queue/lease/completion framework plus one read-only job type: `status.publish` ("publish status now").
+- **Scope:** Minimal customer-centric job queue/lease/completion framework plus one read-only job type: `status.publish` ("publish status now"), alongside the registry contract migration to customer-centric URLs (Section 12).
 - **Options:**
-  1. **Build full log streaming, `job_plans`, and multi-step UI in slice 1.**
-  2. **Build only `jobs` table + claim/heartbeat/complete endpoints + `lza worker run` + `status.publish` button & status badge in frontend.**
-- **Recommendation & reason:** **Option 2.** It proves the end-to-end outbound worker loop, local `worker.yaml` mapping, `verify_customer_aws_context()` guard, lease expiry, and Risk 4 read-only fix with minimal surface area.
+  1. **Build full log streaming, `job_plans`, outbox, and multi-step UI in slice 1.**
+  2. **Build only `jobs` table + claim/heartbeat/complete endpoints + `lza worker run` + `status.publish` reusing `interfaces/agent/publication.py` + `"Publish status now"` button & polling in frontend.**
+- **Recommendation & reason:** **Option 2.** It proves the end-to-end outbound worker loop, local `worker.yaml` `customer_id` mapping, `verify_customer_aws_context()` guard, lease expiry, and Risk 4 read-only reuse with minimal surface area.
 - **Concrete components:**
-  - **Backend (`backend/`):** `jobs` table (`id`, `installation_id`, `job_type`, `job_class`, `status`, `idempotency_key`, `lease_token`, `lease_expires_at`, `worker_id`, `worker_label`, `error_code`, `error_summary`, `result_summary`, `created_at`, `claimed_at`, `completed_at`); endpoints `POST /api/v1/installations/{installation_id}/jobs`, `GET /api/v1/installations/{installation_id}/jobs`, `GET /api/v1/jobs/{job_id}`, `POST /api/v1/worker/jobs/claim`, `POST /api/v1/worker/jobs/{job_id}/heartbeat`, `POST /api/v1/worker/jobs/{job_id}/complete`; background/request-time lease-expiry check transitioning expired jobs to `interrupted`.
-  - **Workbench (`workbench/`):** `interfaces/worker/` (`lza worker bind`, `lza worker run`), `~/.config/lza-workbench/worker.yaml` (`0600`), default `allowed_job_types: ["status.publish"]`, `status.publish` handler calling `get_root_status_workflow(..., persist_observations=False)` after `verify_customer_aws_context()`, then publishing via `interfaces/agent/publication.py` and reporting completion.
-  - **Frontend (`frontend/`):** Regenerated API types (`npm run generate:api`), `"Publish status now"` button on installation detail, live polling of `GET /api/v1/jobs/{job_id}` until terminal state, refreshing the installation view on `succeeded`.
+  - **Backend (`backend/`):** `jobs` table (`id`, `customer_id`, `generation_id` nullable internal FK, `job_type`, `job_class`, `status`, `idempotency_key` unique on `(customer_id, idempotency_key)`, `lease_token`, `lease_expires_at`, `worker_id`, `worker_label`, `error_code`, `error_summary`, `result_summary`, `created_at`, `claimed_at`, `completed_at`); endpoints `POST /api/v1/customers/{customer_id}/jobs`, `GET /api/v1/customers/{customer_id}/jobs`, `GET /api/v1/jobs/{job_id}`, `POST /api/v1/worker/jobs/claim`, `POST /api/v1/worker/jobs/{job_id}/heartbeat`, `POST /api/v1/worker/jobs/{job_id}/complete`; background/request-time lease-expiry check transitioning expired jobs to `interrupted`.
+  - **Workbench (`workbench/`):** `interfaces/worker/` (`lza worker bind`, `lza worker run`), `~/.config/lza-workbench/worker.yaml` (`0600`, mapping `customer_id -> workspace_dir`), default `allowed_job_types: ["status.publish"]`, `status.publish` handler reusing the existing explicit-target `interfaces/agent/publication.py` path (passing `persist_observations=False` to `get_root_status_workflow`) after `verify_customer_aws_context()`, then reporting job completion.
+  - **Frontend (`frontend/`):** Regenerated API types (`npm run generate:api`), `"Publish status now"` button on the customer detail view, live polling of `GET /api/v1/jobs/{job_id}` until terminal state, refreshing the customer view on `succeeded`.
 - **Acceptance criteria (checkable by eye against the running system):**
-  1. **Happy path:** Click `"Publish status now"` with `lza worker run` active -> job transitions `queued -> claimed -> running -> succeeded`, installation `observed_at` updates, and new snapshot appears.
+  1. **Happy path:** Click `"Publish status now"` with `lza worker run` active -> job transitions `queued -> claimed -> running -> succeeded`, customer `observed_at` updates, and new snapshot appears.
   2. **Deferred worker:** Click `"Publish status now"` with worker stopped -> job stays `queued` in UI; start `lza worker run` -> worker claims and completes it.
   3. **Account/region mismatch:** Configure local AWS profile to a different account or region -> job fails with `AWS_CONTEXT_MISMATCH`, UI shows sanitized error, and no snapshot is published.
   4. **Worker crash / lease expiry:** Kill `lza worker run` mid-job -> after 60s lease TTL, server shows job `interrupted`.
   5. **Disallowed job type:** Enqueue any job type other than `status.publish` -> worker does not claim/execute it (or rejects with `JOB_TYPE_NOT_ALLOWED`).
   6. **Zero incidental local writes (Risk 4):** Compare mtime/contents of `.lza/state.json` and `AWSAccelerator-InstallerStack.template` before and after `status.publish` -> unchanged.
 
+### 12. Registry Contract Migration
+
+Moving from user-facing `installation_id` to customer-centric internal generations requires a coordinated contract migration before or alongside the first worker slice:
+
+- **Snapshot endpoint & generation lifecycle:**
+  - Replace `POST /api/v1/installations/{installation_id}/snapshots` with `POST /api/v1/customers/{customer_id}/snapshots` (and move customer-facing read/change endpoints to `/api/v1/customers/{customer_id}/...`).
+  - Customer registration (`POST /api/v1/customers`) accepts `expected_management_account_id`, `expected_home_region`, and `expected_installer_stack_name`, and automatically opens the customer's first `ACTIVE` internal generation copying those expectations.
+  - On snapshot intake:
+    - If an `ACTIVE` generation exists and `stack_id` matches (or is newly bound), accept the snapshot (`201`).
+    - If an `ACTIVE` generation exists and a different `stack_id` arrives, return `409 Conflict` instructing the user to close the active generation first.
+    - If no `ACTIVE` generation exists and a snapshot arrives with a new observed `stack_id`, automatically open a new `ACTIVE` generation under `customer_id` and accept the snapshot (`201`).
+    - An `ABSENT` installer stack is recorded as observation evidence and shown in the UI; it never closes a generation automatically. A generation closes only on confirmed uninstall report or explicit administrator close (`POST /api/v1/customers/{customer_id}/generations/active/close` or equivalent).
+- **Wire schema v2 (`schema_version = 2`):**
+  - Bump `schema_version` from `1` to `2` in both `workbench/src/lza_workbench/status/publication.py` (`PublicationSnapshot`) and `backend/src/lza_registry/snapshot_schema.py` (`SnapshotIntake`).
+  - Remove `installation_id` from the snapshot payload (and from `SnapshotAccepted` if not needed externally).
+  - Update `backend/tests/test_snapshot_contract.py` to validate v2 serialization and intake agreement.
+- **Workspace configuration (`lza-workspace.yaml`):**
+  - Remove `installation_id` from `RegistryLink` (`workbench/src/lza_workbench/workspace/schema.py`); `registry` keeps only `url` and `customer_id`.
+- **Existing development database migration:**
+  - Add an Alembic migration in `backend/migrations/versions/` that:
+    1. Copies `expected_management_account_id`, `expected_home_region`, and `expected_installer_stack_name` from the customer's latest installation onto `customer` (validating no conflicting values across a customer's existing rows).
+    2. Retains `installation` as the internal generation table with server-generated IDs (`uuid`/`gen_id`), adds a partial unique index `uq_installation_one_active_per_customer` on `(customer_id)` where `status = 'ACTIVE'`, and keeps existing `snapshot` rows attached to their generation `id`.
+- **`docs/registry-contract.md` updates:**
+  - Document `POST /api/v1/customers/{customer_id}/snapshots`, `schema_version = 2`, the removal of `installation_id` from the wire payload and `lza-workspace.yaml`, and the generation-lifecycle `409 Conflict` rules.
+
 ---
 
-## (a) Decisions Requiring Owner Input
+## (a) Decisions (Accepted, Replaced, and Open)
 
-1. **Worker local mapping source:** Explicit `~/.config/lza-workbench/worker.yaml` (mode `0600`, managed by `lza worker bind`) vs. auto-scanning a parent workspace folder.
-   - *Recommendation:* **Explicit `worker.yaml` + `lza worker bind`.** Avoids ambiguity when multiple workspaces reference the same `installation_id` and keeps paths/profiles strictly local.
-2. **Local terminal approval for destructive jobs:** Require interactive confirmation on the worker terminal before executing `destructive` jobs (`uninstall.apply`, `installer.deploy` stack replacement) even in single-admin mode, vs. relying solely on web typed confirmation + `plan_digest`.
-   - *Recommendation:* **Require local terminal acceptance for destructive jobs** before enabling Phase 4/5, protecting customer accounts if the central server is compromised.
-3. **Direct CLI operation reporting:** Optional, best-effort, non-blocking `POST /api/v1/installations/{installation_id}/operations` when `registry` link + token are configured (with `--no-report` opt-out) vs. no CLI reporting at all.
-   - *Recommendation:* **Optional best-effort reporting with `--no-report`.** Improves Observed Changes correlation without ever blocking offline CLI use.
-4. **Concurrent mutating job behavior:** Reject a second mutating job for the same installation with `409 Conflict` vs. queueing it behind the active mutation.
-   - *Recommendation:* **Reject with `409 Conflict`.** A queued mutation's `plan_digest` would be stale relative to the in-flight mutation.
-5. **Job log retention:** Prune `job_logs` after 30 days while keeping structured `jobs`/`job_steps`/`job_plans` metadata for 180–365 days vs. keeping logs indefinitely.
-   - *Recommendation:* **30-day TTL for redacted logs**, indefinite/long retention for structured metadata.
-6. **Default `.lza/state.json` write behavior on status reads:** Disable incidental `.lza/state.json` writes in `get_root_status_workflow` across worker, CLI, and Local GUI by default vs. worker-only opt-out.
-   - *Recommendation:* **Disable incidental writes everywhere by default** (explicit sync/mutating operations update state).
+1. **Worker local mapping source — Accepted:** Explicit `~/.config/lza-workbench/worker.yaml` (mode `0600`, managed by `lza worker bind`) mapping `customer_id -> workspace_dir` and optional AWS profile/role overrides.
+2. **Destructive operations (replaced):** Destructive operations (deleting customer resources; currently only uninstall) are **not** worker jobs. The web UI runs read-only `uninstall.plan` and hands the engineer `lza uninstall --plan-digest <digest>` for terminal execution.
+   - *Open question for owner:* Whether `installer.deploy` replacing a stack from `ROLLBACK_COMPLETE` should be terminal-only or a worker job remains open before Phase 4.
+3. **Direct CLI operation reporting — Accepted (deferred past first slice):** Optional, best-effort, non-blocking `POST /api/v1/customers/{customer_id}/operations` when `registry` link + token are configured (`--no-report` opt-out), paired with the later one-way local outbox.
+4. **Concurrent mutating job behavior — Accepted:** Reject a second mutating job for the same customer with `409 Conflict` rather than queueing it behind the active mutation.
+5. **Job log retention — Accepted:** Prune `job_logs` after 30 days while keeping structured `jobs`/`job_steps`/`job_plans` metadata for 180–365 days.
+6. **`.lza/state.json` write behavior on status reads — Accepted (narrowed):** Keep `.lza/state.json` as the local cache, offline status source, and uninstall resume journal, and keep current CLI and Local GUI defaults (`persist_observations: bool = True`). Agent and worker paths pass `persist_observations=False`; the first slice reuses `interfaces/agent/publication.py`, which already collects by explicit target without local writes.
 
 ---
 
@@ -295,24 +319,26 @@ Classification: **R** = Read-only, **M** = Mutating, **D** = Destructive.
 ```markdown
 ## Unified Web Interface and Local Job Execution
 
-The first slice establishes outbound worker polling, per-installation local binding, and the read-only
-`status.publish` job. Remaining work requires incremental design confirmation before becoming
-implementation tasks in `TODO.md`:
+The first slice establishes customer-centric registry generations (contract v2), outbound worker
+polling, per-customer local binding, and the read-only `status.publish` job. Remaining work
+requires incremental design confirmation before becoming implementation tasks in `TODO.md`:
 
 - **Multi-user authentication and per-worker tokens:** Replace the single administrator bearer token
   with user authentication (OIDC/SSO) for the central frontend and per-worker scoped credentials bound
   to `(worker_id, owner_user_id)`.
 - **Log streaming and retention:** Add chunked, redacted job log streaming (`job_logs`) with 30-day
   retention and bounded per-job size limits.
-- **Plan-bound confirmation and locking:** Implement `job_plans` with canonical `plan_digest`
-  verification on the worker, per-installation exclusive mutating locks, and multi-step `job_steps`
+- **Plan-bound confirmation and locking:** Implement `job_plans` with Workbench-computed
+  `plan_digest` verification, per-customer exclusive mutating locks, and multi-step `job_steps`
   tracking before enabling mutating jobs.
-- **Capability migration:** Migrate remaining actions in risk order: pure AWS pipeline reads,
-  local-bound status and plans (with complete-scope uninstall discovery), configuration and installer
-  mutations, installer deployment, and finally uninstall execution with local terminal acceptance and
-  registry installation closure.
-- **Direct CLI operation correlation:** Add best-effort CLI operation reporting to correlate
-  standalone CLI runs with Observed Changes.
+- **Capability migration:** Migrate non-destructive actions in risk order: pure AWS pipeline reads,
+  local-bound status and plans (including `uninstall.plan` with complete-scope discovery),
+  configuration and installer mutations, and installer deployment (after deciding `ROLLBACK_COMPLETE`
+  replacement handling). Destructive uninstall execution stays in the engineer's terminal via
+  `lza uninstall --plan-digest <digest>`.
+- **One-way local outbox and direct CLI reporting:** Add a local outbox for unsent snapshots and
+  best-effort CLI operation reporting (including confirmed uninstall completion to close the active
+  generation) so standalone CLI runs correlate with Observed Changes without requiring connectivity.
 ```
 
 ### Draft `TODO.md` "Planned work" list (first slice only)
@@ -322,17 +348,20 @@ implementation tasks in `TODO.md`:
 
 Planned work:
 
-- [ ] Make `get_root_status_workflow` read-only by default (`persist_observations=False`) so status
-  collection never mutates `.lza/state.json` incidentally.
-- [ ] Add `jobs` persistence and API endpoints in `backend/` for enqueuing, listing, claiming with a
-  60s lease, heartbeating, completing, and expiring stale jobs to `interrupted`.
-- [ ] Add `worker.yaml` (`0600`) local mapping (`installation_id -> workspace_dir` and optional AWS
+- [ ] Migrate the registry contract to customer-centric internal generations (`schema_version = 2`,
+  `POST /api/v1/customers/{customer_id}/snapshots`, remove `installation_id` from `RegistryLink` and
+  snapshot payloads, migrate existing DB rows, and update `docs/registry-contract.md`).
+- [ ] Add `persist_observations: bool = True` to `get_root_status_workflow` (keeping CLI and Local
+  GUI defaults) and pass `persist_observations=False` on agent and worker paths.
+- [ ] Add `jobs` persistence and customer-centric API endpoints in `backend/` for enqueuing, listing,
+  claiming with a 60s lease, heartbeating, completing, and expiring stale jobs to `interrupted`.
+- [ ] Add `worker.yaml` (`0600`) local mapping (`customer_id -> workspace_dir` and optional AWS
   profile/role override) and `lza worker bind` / `lza worker run` in `workbench/`.
 - [ ] Implement `status.publish` in the worker: verify `expected_management_account_id` and
-  `expected_home_region` via `verify_customer_aws_context`, collect read-only status, and publish a
-  snapshot through `interfaces.agent`.
+  `expected_home_region` via `verify_customer_aws_context`, reuse `interfaces/agent/publication.py`
+  to collect and publish a read-only snapshot, and report completion.
 - [ ] Regenerate `frontend/` API types (`npm run generate:api`) and add a `"Publish status now"`
-  action with live job-state polling on the installation detail view.
+  action with live job-state polling on the customer detail view.
 ```
 
 ---
@@ -341,7 +370,7 @@ Planned work:
 
 When the worker ships, update `PROJECT.md` (scoped to durable architectural boundaries per its Architectural Change Rule):
 
-- **Purpose & Overview:** Note that Workbench provides a CLI, a local worker (`interfaces.worker`) for executing centrally requested jobs over outbound HTTPS, and the Local GUI until retired.
-- **Package Responsibilities:** Add `interfaces.worker` alongside `interfaces.agent` as an outbound interface that reuses feature-owned actions, enforces local `installation_id` binding and `verify_customer_aws_context()`, and keeps local paths and AWS credentials off the central server.
-- **Central Service Scope:** Clarify that the central service stores registry metadata, published snapshots, and job coordination/audit records (`jobs`), while still never holding AWS credentials or executing AWS operations.
-- **Read-Only vs. Mutation Principle:** Strengthen the existing principle to state explicitly that status reads and previews must not write `.lza/state.json` or replace local templates by default.
+- **Workspace & Customer Generation Model:** Clarify that `lza-workspace.yaml` links to a customer (`registry.customer_id`), that a customer has at most one `ACTIVE` internal installation generation managed by the registry, and that `.lza/state.json` remains the local cache, offline status source, and uninstall resume journal with one-way data flow to the server.
+- **Purpose & Overview:** Note that Workbench provides a CLI, a local worker (`interfaces.worker`) for executing centrally requested read-only and non-destructive mutating jobs over outbound HTTPS, and the Local GUI until retired; destructive operations (currently uninstall) remain terminal-only CLI executions.
+- **Package Responsibilities:** Add `interfaces.worker` alongside `interfaces.agent` as an outbound interface that reuses feature-owned actions, enforces local `customer_id` binding and `verify_customer_aws_context()`, and keeps local paths and AWS credentials off the central server.
+- **Central Service Scope:** Clarify that the central service stores customer and generation metadata, published snapshots, and job coordination/audit records (`jobs`), while never holding AWS credentials, computing plan digests, or executing AWS operations.
