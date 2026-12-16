@@ -270,49 +270,53 @@ Future work:
 
 Publish a verified status snapshot for the current workspace. Use `--dry-run` to print JSON.
 
-## Central Customer and Installation Registry
+## Central Customer Registry
 
-Planned work:
+Implemented registry work:
 
 - [x] Define the versioned publication snapshot schema in `lza_workbench.status.publication`.
   Keep the schema independent of interface, AWS, and workspace runtime types so the agent and
   `backend/` can use it for validation. Define an allowlisted projection of
-  `CustomerEnvironmentTarget` and the typed status summaries with customer ID, installation ID,
+  `CustomerEnvironmentTarget` and typed status summaries with customer ID, collection start,
   management account, home region, installer stack name, ID, and status, separate configured and
-  deployed LZA versions, normalized configuration repository metadata, latest pipeline result,
-  and per-resource observation outcomes and timestamps. Exclude AWS profiles, local paths,
-  caller identity, embedded credentials, and raw errors.
+  deployed LZA versions, normalized repository metadata, pipeline results, and resource outcomes
+  and timestamps. Exclude installation IDs, AWS profiles, local paths, caller identity, embedded
+  credentials, and raw errors.
 - [x] Normalize configuration repository metadata for publication. Strip embedded credentials
   from remote locators and omit local paths.
-- [x] Extend `WorkspaceConfig` with the registry URL, customer ID, and installation ID to link a
-  local workspace to an installation. Keep tokens and secrets out of `lza-workspace.yaml`.
+- [x] Link a workspace to the registry using only the registry URL and `customer_id`. Keep tokens
+  and secrets out of `lza-workspace.yaml`.
 - [x] Load the registry administrator API token from the environment or a local credential file
   outside the workspace and repository. Never persist the token in workspace files.
-- [x] Verify the local AWS context before collecting a snapshot. Require the STS account to match
-  the expected management account and the resolved region to match the expected home region.
-  Fail with an actionable error if either value differs or cannot be verified.
-- [x] Add `interfaces.agent` and a `lza registry publish` command that calls the existing read-only status workflow
-  with an explicit `CustomerEnvironmentTarget` and `AwsExecutionContext`. Publish the snapshot
-  over outbound HTTPS using a bearer token and JSON as described in the
-  [registry snapshot contract](docs/registry-contract.md). Rerun manually after resolving the error.
+- [x] Verify the local AWS account and region before collection, capture
+  `collection_started_at` before the first resource read, and collect without workspace state
+  writes.
+- [x] Publish v2 snapshots to
+  `POST /api/v1/customers/{customer_id}/snapshots` over outbound HTTPS using the administrator
+  bearer token. Surface target, clock, and generation conflicts with actionable guidance.
 - [x] Scaffold the FastAPI service in `backend/` and run it locally with PostgreSQL using Docker
-  Compose. Store customers and installations.
+  Compose. Store customers, generations, and snapshots.
 - [x] Add append-only snapshot storage to the registry.
-- [x] Accept snapshots for registered installations and expose the latest observed values through
-  the installation read API. On a denied or failed refresh, retain each resource's last observed
+- [x] Accept snapshots and expose the latest observed values through customer and generation reads.
+  On a denied or failed refresh, retain each resource's last observed
   value, report its age and latest outcome, and mark it stale.
-- [x] Let the administrator register customers and installations. Support pre-enrollment of
-  existing installations before their first snapshot is published.
-- [x] Build the customer list page with React, TypeScript, and Vite. Show each installation's status,
-  configured and deployed LZA versions, last pipeline result, and observation time.
+- [x] Let the administrator register customers and open an initial generation before its first
+  snapshot is published.
+- [x] Build a customer-centric frontend with generated backend API types, customer registration,
+  active generation status, generation closure, snapshot history, and generation-scoped Observed
+  Changes.
 
-### Registry Contract v2 and read-only worker
+### Registry Contract v2
 
-Planned work, in order:
+- [x] Implement the customer-centric backend, Workbench publisher, workspace link, generated
+  frontend API types, and customer/generation consumers in
+  [Registry Contract v2](docs/registry-contract.md).
+- [x] Verify PostgreSQL-backed migration, lifecycle, intake, and concurrency behavior using an
+  isolated test database. The clean initial migration and complete backend suite passed against a
+  disposable PostgreSQL instance.
 
-- [ ] Implement [Registry Contract v2](docs/registry-contract.md#planned-v2). Preflight existing
-  data, resolve owner decisions, preserve generation and snapshot history, and update the
-  customer-centric API, workspace link, publisher and frontend types.
+### Read-only worker (planned)
+
 - [ ] Add `lza worker bind` for explicit local customer mapping and `lza worker run` for outbound
   job polling. Implement only read-only job claim, heartbeat, expiry and completion for
   `status.publish`. Reuse verified explicit-target collection without workspace writes. Add
@@ -324,7 +328,7 @@ Planned work, in order:
 Planned work:
 
 - [x] Define an observed change as a difference between comparable values from successive accepted
-  snapshots of the same installation, ordered by snapshot ID. A value is comparable when its
+  snapshots of the same generation, ordered per resource by observation time. A value is comparable when its
   resource outcome is `OBSERVED` or `ABSENT`. Use the first comparable value as the baseline. Skip
   `ACCESS_DENIED`, `AUTH_UNAVAILABLE`, `COLLECTION_FAILED` and `NOT_COLLECTED`: these are losses of
   visibility already shown as staleness. Compare the next comparable value with the last
@@ -334,15 +338,13 @@ Planned work:
   so a single deployment does not produce several entries.
 - [x] Derive changes at read time from the append-only snapshots, using the same per-resource
   rules as the current view. Do not keep a second history.
-- [x] Add `GET /api/v1/installations/{installation_id}/changes` and `GET /api/v1/changes`. Return
-  paginated results, newest first, with optional customer and installation filters on the
-  cross-installation endpoint. Expose the full history retained in snapshots. Include installation
-  ID, field, category, severity, previous and current values, snapshot references, observation
+- [x] Add `GET /api/v1/customers/{customer_id}/generations/{generation_id}/changes` and
+  `GET /api/v1/changes`. Return paginated results, newest first, with optional customer and
+  generation filters on the registry-wide endpoint. Expose full generation history retained in
+  snapshots. Include generation ID, field, category, severity, previous and current values, snapshot references, observation
   time when available, and `actor: "unknown"`. Order the feed by the newer snapshot's receipt time.
-- [x] Show a recent-changes indicator on the customer list (changes within the last 7 days) and a
-  read-only change list for each installation. Show previous and current values, observation time
-  when available, and "Actor unknown". Keep the indicator separate from staleness and describe
-  only what the snapshots show.
+- [x] Ship a recent-changes indicator and read-only change list in the customer-centric frontend,
+  with history scoped to the selected generation.
 - [x] Document the known limitation: changes are detected only when a snapshot is published, so
   detection is as fresh as the last `lza registry publish`. Scheduled publication is a separate,
   later decision.
@@ -351,9 +353,9 @@ Change rules:
 
 | Published field or resource | Reported change | Category | Severity |
 |---|---|---|---|
-| `schema_version`, `customer_id`, `installation_id`, `management_account_id`, `home_region` | None. Schema version governs decoding. Identity and scope are enforced at intake. | — | Excluded |
+| `schema_version`, `customer_id`, `management_account_id`, `home_region` | None. Schema version is fixed to v2. Identity and scope are enforced at intake. | — | Excluded |
 | `configured_lza_version`, `deployed_lza_version` | Report each version independently when its comparable value changes. Use the installer stack outcome for both, as the current view does. Treat `release/` as a branch prefix. | Version change | Informational |
-| Installer stack `name`, `stack_id` | None. Intake checks the stack name and rejects a different stack ID with `409` once one is recorded. A stack recreated outside Workbench appears as absent and is then rejected by intake until a new installation is registered. | — | Excluded |
+| Installer stack `name`, `stack_id` | None. Intake checks target identity and rejects a different stack ID with `409` once one is recorded. `ABSENT` does not change binding. | — | Excluded |
 | Installer stack `status` | Report a transition between settled statuses. | Stack status change | Informational. Warning when the new status indicates failure or rollback. |
 | Any resource (installer stack, configuration repository, either pipeline) | Report a transition from `OBSERVED` to `ABSENT`, and from `ABSENT` back to `OBSERVED`. | Resource absent / reappeared | Warning when absent. Informational when it reappears. |
 | Configuration repository `type`, `location` | Report a change of type or normalized location. Combine both into one entry when they change in the same snapshot. | Repository change | Informational |

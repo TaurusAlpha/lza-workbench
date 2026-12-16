@@ -1,32 +1,19 @@
-import { Alert, Button, Drawer, Loader, PasswordInput } from '@mantine/core';
-import { QueryClient, QueryClientProvider, skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { Alert, Button, Drawer, Loader, PasswordInput, TextInput } from '@mantine/core';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { InstallationTable, ObservedChangesList } from './InstallationTable';
-import type { operations, paths } from './api.generated';
+import { CustomerDetail } from './CustomerDetail';
+import { CustomerTable } from './CustomerTable';
+import type { components } from './api.generated';
+import { postRegistry, readRegistry, Unauthorized } from './registryApi';
 
-type Installations = paths['/api/v1/installations']['get']['responses'][200]['content']['application/json'];
-type RecentChanges = operations['listChanges']['responses'][200]['content']['application/json'];
-type InstallationChanges = operations['listInstallationChanges']['responses'][200]['content']['application/json'];
+type Customer = components['schemas']['CustomerResponse'];
+type CustomerCreate = components['schemas']['CustomerCreate'];
+type Customers = Customer[];
+type RecentChanges = components['schemas']['ChangesPage'];
 
 const RECENT_CHANGES_WINDOW = 7 * 24 * 60 * 60 * 1000;
-const CHANGE_PAGE_SIZE = 50;
 const registryQueryOptions = { retry: false, refetchOnWindowFocus: false } as const;
-
-class Unauthorized extends Error {}
-
-async function readRegistry<T>(url: string, token: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'omit',
-    cache: 'no-store',
-    redirect: 'error',
-    signal,
-  });
-  if (response.status === 401) throw new Unauthorized();
-  if (!response.ok) throw new Error(`Registry request failed (HTTP ${response.status}).`);
-  return response.json();
-}
 
 function SignIn({ onSubmit, rejected = false }: { onSubmit: (token: string) => void; rejected?: boolean }) {
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -56,15 +43,21 @@ function SignIn({ onSubmit, rejected = false }: { onSubmit: (token: string) => v
   );
 }
 
-function Installations({ token, onSignIn }: { token: string; onSignIn: (token: string) => void }) {
+function CustomerList({ token, onUnauthorized, onOpenCustomer }: {
+  token: string;
+  onUnauthorized: () => void;
+  onOpenCustomer: (customer: Customer) => void;
+}) {
   const queryClient = useQueryClient();
-  const [history, setHistory] = useState<{ installation: Installations[number]; offset: number }>();
-  const query = useQuery({
+  const [registrationOpen, setRegistrationOpen] = useState(false);
+  const [registrationError, setRegistrationError] = useState('');
+  const [registering, setRegistering] = useState(false);
+  const customersQuery = useQuery({
     ...registryQueryOptions,
-    queryKey: ['installations'],
-    queryFn: ({ signal }) => readRegistry<Installations>('/api/v1/installations', token, signal),
+    queryKey: ['customers'],
+    queryFn: ({ signal }) => readRegistry<Customers>('/api/v1/customers', token, signal),
   });
-  const recent = useQuery({
+  const recentQuery = useQuery({
     ...registryQueryOptions,
     queryKey: ['recent-changes'],
     queryFn: ({ signal }) => {
@@ -73,84 +66,93 @@ function Installations({ token, onSignIn }: { token: string; onSignIn: (token: s
       return readRegistry<RecentChanges>(`/api/v1/changes?${params}`, token, signal);
     },
   });
-  const historyQuery = useQuery({
-    ...registryQueryOptions,
-    queryKey: ['installation-changes', history?.installation.id, history?.offset],
-    queryFn: history ? ({ signal }) => {
-      const params = new URLSearchParams({ limit: String(CHANGE_PAGE_SIZE), offset: String(history.offset) });
-      const id = encodeURIComponent(history.installation.id);
-      return readRegistry<InstallationChanges>(`/api/v1/installations/${id}/changes?${params}`, token, signal);
-    } : skipToken,
-  });
-  const rejected = [query.error, recent.error, historyQuery.error].some((error) => error instanceof Unauthorized);
+  const rejected = customersQuery.error instanceof Unauthorized || recentQuery.error instanceof Unauthorized;
   useEffect(() => {
-    if (rejected) return;
+    if (rejected) onUnauthorized();
+  }, [onUnauthorized, rejected]);
+  useEffect(() => {
     const timer = window.setInterval(() => {
       void queryClient.refetchQueries({ type: 'active' }, { cancelRefetch: false });
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [queryClient, rejected]);
+  }, [queryClient]);
 
-  if (rejected) return <SignIn rejected onSubmit={onSignIn} />;
-  const page = historyQuery.data;
-  const paginated = Boolean(history?.offset || (page && page.total > CHANGE_PAGE_SIZE));
+  async function registerCustomer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setRegistering(true);
+    setRegistrationError('');
+    const form = new FormData(event.currentTarget);
+    const body: CustomerCreate = {
+      id: String(form.get('id') ?? '').trim(),
+      display_name: String(form.get('display_name') ?? '').trim(),
+      expected_management_account_id: String(form.get('expected_management_account_id') ?? '').trim(),
+      expected_home_region: String(form.get('expected_home_region') ?? '').trim(),
+      expected_installer_stack_name: String(form.get('expected_installer_stack_name') ?? '').trim(),
+    };
+    try {
+      const customer = await postRegistry<Customer>('/api/v1/customers', token, body);
+      await queryClient.invalidateQueries({ queryKey: ['customers'] });
+      setRegistrationOpen(false);
+      onOpenCustomer(customer);
+    } catch (error) {
+      if (error instanceof Unauthorized) {
+        onUnauthorized();
+      } else {
+        setRegistrationError(error instanceof Error ? error.message : 'Customer registration failed.');
+      }
+    } finally {
+      setRegistering(false);
+    }
+  }
+
   return (
     <main className="dashboard">
       <div className="page-heading">
         <div>
-          <h1>Customer installations</h1>
+          <h1>Customers</h1>
           <p>Deployment status and AWS observations across the registry.</p>
         </div>
-        {query.data && <span className="refresh-note">Refreshes every minute</span>}
+        <div className="heading-actions">
+          {customersQuery.data && <span className="refresh-note">Refreshes every minute</span>}
+          <Button onClick={() => setRegistrationOpen(true)}>Register customer</Button>
+        </div>
       </div>
-      {query.isPending && <div className="notice" role="status"><Loader size="sm" /> Loading installations…</div>}
-      {query.isError && (
-        <Alert color="red" title="Unable to load installations" role="alert" mb="md">
-          Check that the registry service is running.
-          <Button variant="subtle" size="compact-sm" ml="sm" onClick={() => void query.refetch()}>Retry</Button>
+      {customersQuery.isPending && <div className="notice" role="status"><Loader size="sm" /> Loading customers…</div>}
+      {customersQuery.isError && !(customersQuery.error instanceof Unauthorized) && (
+        <Alert color="red" title="Unable to load customers" role="alert" mb="md">
+          {customersQuery.error instanceof Error ? customersQuery.error.message : 'Check that the registry service is running.'}
+          <Button variant="subtle" size="compact-sm" ml="sm" onClick={() => void customersQuery.refetch()}>Retry</Button>
         </Alert>
       )}
-      {recent.isError && (
+      {recentQuery.isError && !(recentQuery.error instanceof Unauthorized) && (
         <Alert color="red" title="Unable to load recent changes" role="alert" mb="md">
-          Check that the registry service is running.
-          <Button variant="subtle" size="compact-sm" ml="sm" onClick={() => void recent.refetch()}>Retry</Button>
+          {recentQuery.error instanceof Error ? recentQuery.error.message : 'Check that the registry service is running.'}
+          <Button variant="subtle" size="compact-sm" ml="sm" onClick={() => void recentQuery.refetch()}>Retry</Button>
         </Alert>
       )}
-      {query.data && (
-        <InstallationTable installations={query.data} changes={recent.data}
-          onOpenChanges={(installation) => setHistory({ installation, offset: 0 })} />
+      {customersQuery.data && (
+        <CustomerTable customers={customersQuery.data} changes={recentQuery.data}
+          onOpenCustomer={onOpenCustomer} />
       )}
-      <Drawer opened={history !== undefined} onClose={() => setHistory(undefined)} title="Observed changes"
-        position="right" size={620} closeButtonProps={{ 'aria-label': 'Close observed changes' }}>
-        {history && (
-          <>
-            <h2 className="changes-drawer-heading">{history.installation.customer_name} · {history.installation.id}</h2>
-            <p className="changes-note">
-              Changes are detected from published snapshots. They appear when the next snapshot is published, and the exact time and cause are unknown.
-            </p>
-            {historyQuery.isPending && <div className="notice" role="status"><Loader size="sm" /> Loading observed changes…</div>}
-            {historyQuery.isError && (
-              <Alert color="red" title="Unable to load observed changes" role="alert">
-                Check that the registry service is running.
-                <Button variant="subtle" size="compact-sm" ml="sm" onClick={() => void historyQuery.refetch()}>Retry</Button>
-              </Alert>
-            )}
-            {page && <ObservedChangesList changes={page.items} />}
-            {((page && page.total > 0) || paginated) && (
-              <div className="changes-pagination">
-                <span>{page && `${history.offset + 1}–${history.offset + page.items.length} of ${page.total} changes`}</span>
-                {paginated && (
-                  <div>
-                    <Button variant="default" size="compact-sm" disabled={history.offset === 0}
-                      onClick={() => setHistory({ ...history, offset: history.offset - CHANGE_PAGE_SIZE })}>Previous</Button>
-                    <Button variant="default" size="compact-sm" disabled={!page || history.offset + CHANGE_PAGE_SIZE >= page.total}
-                      onClick={() => setHistory({ ...history, offset: history.offset + CHANGE_PAGE_SIZE })}>Next</Button>
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
+      <Drawer opened={registrationOpen} onClose={() => setRegistrationOpen(false)} title="Register customer"
+        position="right" size={480}>
+        <form className="registration-form" onSubmit={registerCustomer}>
+          <TextInput name="id" label="Customer ID" description="Lowercase letters, numbers, and hyphens."
+            required pattern="[a-z0-9-]+" maxLength={63} />
+          <TextInput name="display_name" label="Display name" required />
+          <TextInput name="expected_management_account_id" label="Management account ID"
+            required pattern="[0-9]{12}" minLength={12} maxLength={12} />
+          <TextInput name="expected_home_region" label="Home region" required
+            placeholder="eu-west-1" />
+          <TextInput name="expected_installer_stack_name" label="Installer stack name"
+            required defaultValue="AWSAccelerator-InstallerStack" />
+          {registrationError && (
+            <Alert color="red" title="Unable to register customer" role="alert">
+              {registrationError}
+            </Alert>
+          )}
+          <Button type="submit" loading={registering}>Register customer</Button>
+        </form>
       </Drawer>
     </main>
   );
@@ -158,9 +160,23 @@ function Installations({ token, onSignIn }: { token: string; onSignIn: (token: s
 
 export function Registry() {
   const [session, setSession] = useState<{ token: string; client: QueryClient; revision: number }>();
-  function signIn(token: string) {
-    setSession({ token, client: new QueryClient(), revision: (session?.revision ?? 0) + 1 });
-  }
+  const [rejected, setRejected] = useState(false);
+  const [customer, setCustomer] = useState<Customer>();
+
+  const signIn = useCallback((token: string) => {
+    setRejected(false);
+    setSession((current) => ({
+      token,
+      client: new QueryClient(),
+      revision: (current?.revision ?? 0) + 1,
+    }));
+  }, []);
+  const onUnauthorized = useCallback(() => {
+    setSession(undefined);
+    setCustomer(undefined);
+    setRejected(true);
+  }, []);
+
   return (
     <>
       <header className="masthead">
@@ -170,9 +186,15 @@ export function Registry() {
       </header>
       {session ? (
         <QueryClientProvider key={session.revision} client={session.client}>
-          <Installations token={session.token} onSignIn={signIn} />
+          {customer ? (
+            <CustomerDetail customer={customer} token={session.token}
+              onBack={() => setCustomer(undefined)} onUnauthorized={onUnauthorized} />
+          ) : (
+            <CustomerList token={session.token} onUnauthorized={onUnauthorized}
+              onOpenCustomer={setCustomer} />
+          )}
         </QueryClientProvider>
-      ) : <SignIn onSubmit={signIn} />}
+      ) : <SignIn rejected={rejected} onSubmit={signIn} />}
     </>
   );
 }

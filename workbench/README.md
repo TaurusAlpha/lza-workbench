@@ -196,19 +196,18 @@ a different account.
 
 ## Publishing to the Registry
 
-Use the [standalone registry](../backend/README.md) to register a customer and installation, then
-add their IDs and the registry URL to `lza-workspace.yaml`.
+Use the [standalone registry](../backend/README.md) to register a customer, then add its customer ID
+and the registry URL to `lza-workspace.yaml`.
 
 ```yaml
 registry:
   url: https://registry.example.com
   customer_id: example-customer
-  installation_id: example-installation
 ```
 
-Set `aws.account_id` and `aws.region` to the installation's management account and home region.
-Run `lza registry publish --dry-run` from the workspace to verify the AWS context and print the
-JSON snapshot. Run `lza registry publish` to send it using the registry credentials below.
+Set `aws.account_id` and `aws.region` to the registered customer's management account and home
+region. Run `lza registry publish --dry-run` from the workspace to verify the AWS context and print
+the v2 JSON snapshot. Run `lza registry publish` to send it using the registry credentials below.
 
 ## Registry Credentials
 

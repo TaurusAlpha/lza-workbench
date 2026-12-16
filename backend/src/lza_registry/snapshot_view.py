@@ -1,26 +1,27 @@
-"""Read-time installation views built from the latest publication and observed values."""
+"""Project generation status from timestamp-ordered v2 snapshot history."""
 
 from datetime import UTC, datetime, timedelta
 
 from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from sqlalchemy.sql import SQLColumnExpression
-from sqlalchemy.sql.selectable import ScalarSelect
 
-from lza_registry.models import Customer, Installation, InstallationStatus, Snapshot
-from lza_registry.schemas import InstallationResponse, ManagementAccountId, RegistryId, RequiredText
+from lza_registry.models import Generation, Snapshot
 from lza_registry.snapshot_schema import (
     ObservationOutcome,
     PublishedConfigurationRepository,
     PublishedInstallerStack,
     PublishedPipeline,
     ResourceObservation,
+    SnapshotIntake,
 )
+
+type ResourceValue = PublishedInstallerStack | PublishedConfigurationRepository | PublishedPipeline
 
 
 class ObservedValue[T](BaseModel):
     value: T | None
+    last_observed_value: T | None
     latest_outcome: ObservationOutcome | None
     observed_at: AwareDatetime | None
     age_seconds: float | None
@@ -36,175 +37,160 @@ class SnapshotCurrentView(BaseModel):
     deployed_lza_version: ObservedValue[str]
 
 
-class InstallationFreshness(BaseModel):
-    customer_name: str
+class GenerationDetail(BaseModel):
+    id: str
+    customer_id: str
+    status: str
+    installer_stack_id: str | None
+    opened_by_collection_started_at: AwareDatetime | None
+    closed_at: AwareDatetime | None
     last_received_at: AwareDatetime | None
-    seconds_since_last_snapshot: float | None
     stale: bool
     current_view: SnapshotCurrentView
 
 
-class InstallationListItem(InstallationFreshness):
-    id: RegistryId
-    customer_id: RegistryId
-    status: InstallationStatus
-    expected_management_account_id: ManagementAccountId
-    expected_home_region: RequiredText
+def _utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-class InstallationDetail(InstallationResponse, InstallationFreshness):
-    pass
+def _decode(snapshots: list[Snapshot]) -> list[tuple[Snapshot, SnapshotIntake]]:
+    return [(snapshot, SnapshotIntake.model_validate(snapshot.payload)) for snapshot in snapshots]
 
 
-def _latest_snapshot_column[T](
-    column: SQLColumnExpression[T], resource: str | None = None
-) -> ScalarSelect[T]:
-    query = select(column).where(Snapshot.installation_id == Installation.id)
-    if resource is not None:
-        outcome = Snapshot.payload[resource]["observation"]["outcome"].as_string()
-        query = query.where(outcome == ObservationOutcome.OBSERVED.value)
-    return query.order_by(Snapshot.id.desc()).limit(1).correlate(Installation).scalar_subquery()
-
-
-def _observed_value[T](
-    value: T | None,
-    observation: ResourceObservation | None,
-    latest: ResourceObservation | None,
-    now: datetime,
-) -> ObservedValue[T]:
-    observed_at = observation.observed_at if observation else None
-    if observed_at is not None:
-        observed_at = (
-            observed_at.replace(tzinfo=UTC)
-            if observed_at.tzinfo is None
-            else observed_at.astimezone(UTC)
-        )
-    return ObservedValue(
-        value=value,
-        latest_outcome=latest.outcome if latest else None,
-        observed_at=observed_at,
-        age_seconds=max(0.0, (now - observed_at).total_seconds()) if observed_at else None,
-        stale=observation is not None
-        and latest is not None
-        and latest.outcome != ObservationOutcome.OBSERVED,
-    )
-
-
-def _resource_view[
+def _resource_value[
     T: (PublishedInstallerStack, PublishedConfigurationRepository, PublishedPipeline)
 ](
-    resource_type: type[T], previous: dict | None, latest: dict | None, now: datetime
-) -> ObservedValue[T]:
-    value = resource_type.model_validate(previous) if previous is not None else None
-    latest_observation = (
-        ResourceObservation.model_validate(latest["observation"]) if latest else None
-    )
-    return _observed_value(value, value.observation if value else None, latest_observation, now)
-
-
-def _current_view(
-    latest: dict | None,
-    installer: dict | None,
-    repository: dict | None,
-    installer_pipeline: dict | None,
-    configuration_pipeline: dict | None,
+    history: list[tuple[Snapshot, SnapshotIntake]],
+    resource_name: str,
+    model: type[T],
     now: datetime,
-) -> SnapshotCurrentView:
-    latest = latest or {}
-    installer_view = _resource_view(
-        PublishedInstallerStack,
-        installer["installer_stack"] if installer else None,
-        latest.get("installer_stack"),
-        now,
+) -> ObservedValue[T]:
+    latest_attempt: tuple[datetime, int, ResourceValue, ResourceObservation] | None = None
+    comparable: tuple[datetime, int, ResourceValue, ResourceObservation] | None = None
+    last_observed: tuple[datetime, int, ResourceValue, ResourceObservation] | None = None
+
+    for snapshot, payload in history:
+        resource: ResourceValue = getattr(payload, resource_name)
+        observation = resource.observation
+        outcome = observation.outcome
+        attempt_at = _utc(observation.last_attempt_at)
+        if attempt_at is None and outcome in (
+            ObservationOutcome.OBSERVED,
+            ObservationOutcome.ABSENT,
+        ):
+            attempt_at = _utc(observation.observed_at)
+        if attempt_at is not None and (latest_attempt is None or attempt_at > latest_attempt[0]):
+            latest_attempt = (attempt_at, snapshot.id, resource, observation)
+
+        observed_at = _utc(observation.observed_at)
+        if observed_at is None:
+            continue
+        candidate = (observed_at, snapshot.id, resource, observation)
+        if outcome in (ObservationOutcome.OBSERVED, ObservationOutcome.ABSENT) and (
+            comparable is None or observed_at > comparable[0]
+        ):
+            comparable = candidate
+        if outcome == ObservationOutcome.OBSERVED and (
+            last_observed is None or observed_at > last_observed[0]
+        ):
+            last_observed = candidate
+
+    latest_outcome = latest_attempt[3].outcome if latest_attempt else None
+    comparable_value = comparable[2] if comparable else None
+    if comparable is not None and comparable[3].outcome == ObservationOutcome.ABSENT:
+        comparable_value = None
+    value = (
+        model.model_validate(comparable_value.model_dump(mode="json")) if comparable_value else None
     )
-    version_observation = installer_view.value.observation if installer_view.value else None
-    latest_stack = latest.get("installer_stack")
-    latest_stack_observation = (
-        ResourceObservation.model_validate(latest_stack["observation"]) if latest_stack else None
+    historical = (
+        model.model_validate(last_observed[2].model_dump(mode="json"))
+        if last_observed is not None
+        else None
     )
-    return SnapshotCurrentView(
-        installer_stack=installer_view,
-        configuration_repository=_resource_view(
-            PublishedConfigurationRepository,
-            repository,
-            latest.get("configuration_repository"),
-            now,
-        ),
-        installer_pipeline=_resource_view(
-            PublishedPipeline, installer_pipeline, latest.get("installer_pipeline"), now
-        ),
-        configuration_pipeline=_resource_view(
-            PublishedPipeline, configuration_pipeline, latest.get("configuration_pipeline"), now
-        ),
-        configured_lza_version=_observed_value(
-            installer["configured_lza_version"] if installer else None,
-            version_observation,
-            latest_stack_observation,
-            now,
-        ),
-        deployed_lza_version=_observed_value(
-            installer["deployed_lza_version"] if installer else None,
-            version_observation,
-            latest_stack_observation,
-            now,
-        ),
+    observed_at = comparable[0] if comparable is not None else None
+    stale = historical is not None and latest_outcome != ObservationOutcome.OBSERVED
+    return ObservedValue(
+        value=value,
+        last_observed_value=historical,
+        latest_outcome=latest_outcome,
+        observed_at=observed_at,
+        age_seconds=max(0.0, (now - observed_at).total_seconds()) if observed_at else None,
+        stale=stale,
     )
 
 
-def installation_views(
-    session: Session,
-    stale_after: timedelta,
-    *,
-    installation_id: str | None = None,
-    customer_id: str | None = None,
-    status: InstallationStatus | None = None,
-) -> list[tuple[Installation, InstallationFreshness]]:
-    query = (
-        select(
-            Installation,
-            Customer.display_name.label("customer_name"),
-            _latest_snapshot_column(Snapshot.received_at).label("received_at"),
-            _latest_snapshot_column(Snapshot.payload).label("latest"),
-            _latest_snapshot_column(Snapshot.payload, "installer_stack").label("installer"),
-            _latest_snapshot_column(
-                Snapshot.payload["configuration_repository"], "configuration_repository"
-            ).label("repository"),
-            _latest_snapshot_column(
-                Snapshot.payload["installer_pipeline"], "installer_pipeline"
-            ).label("installer_pipeline"),
-            _latest_snapshot_column(
-                Snapshot.payload["configuration_pipeline"], "configuration_pipeline"
-            ).label("configuration_pipeline"),
+def _version_value(
+    history: list[tuple[Snapshot, SnapshotIntake]],
+    field_name: str,
+    latest_outcome: ObservationOutcome | None,
+    now: datetime,
+) -> ObservedValue[str]:
+    baseline: tuple[datetime, str] | None = None
+    for _, payload in history:
+        observation = payload.installer_stack.observation
+        evidence_at = _utc(observation.observed_at)
+        value = getattr(payload, field_name)
+        if (
+            evidence_at is not None
+            and observation.outcome == ObservationOutcome.OBSERVED
+            and value is not None
+            and (baseline is None or evidence_at > baseline[0])
+        ):
+            baseline = evidence_at, value
+    observed_at = baseline[0] if baseline is not None else None
+    value = baseline[1] if baseline is not None else None
+    return ObservedValue(
+        value=value,
+        last_observed_value=value,
+        latest_outcome=latest_outcome,
+        observed_at=observed_at,
+        age_seconds=max(0.0, (now - observed_at).total_seconds()) if observed_at else None,
+        stale=value is not None and latest_outcome != ObservationOutcome.OBSERVED,
+    )
+
+
+def generation_view(
+    session: Session, generation_id: str, stale_after: timedelta
+) -> GenerationDetail | None:
+    generation = session.get(Generation, generation_id)
+    if generation is None:
+        return None
+    snapshots = list(
+        session.scalars(
+            select(Snapshot).where(Snapshot.generation_id == generation_id).order_by(Snapshot.id)
         )
-        .join(Customer, Customer.id == Installation.customer_id)
-        .order_by(Installation.id)
     )
-    if installation_id is not None:
-        query = query.where(Installation.id == installation_id)
-    if customer_id is not None:
-        query = query.where(Installation.customer_id == customer_id)
-    if status is not None:
-        query = query.where(Installation.status == status)
-
+    history = _decode(snapshots)
     now = datetime.now(UTC)
-    views = []
-    for row in session.execute(query):
-        elapsed = now - row.received_at if row.received_at is not None else None
-        freshness = InstallationFreshness(
-            customer_name=row.customer_name,
-            last_received_at=row.received_at,
-            seconds_since_last_snapshot=max(0.0, elapsed.total_seconds())
-            if elapsed is not None
-            else None,
-            stale=elapsed is None or elapsed >= stale_after,
-            current_view=_current_view(
-                row.latest,
-                row.installer,
-                row.repository,
-                row.installer_pipeline,
-                row.configuration_pipeline,
-                now,
-            ),
-        )
-        views.append((row.Installation, freshness))
-    return views
+    last_received = max((snapshot.received_at for snapshot in snapshots), default=None)
+    elapsed = now - last_received if last_received is not None else None
+    stack = _resource_value(history, "installer_stack", PublishedInstallerStack, now)
+    current = SnapshotCurrentView(
+        installer_stack=stack,
+        configuration_repository=_resource_value(
+            history, "configuration_repository", PublishedConfigurationRepository, now
+        ),
+        installer_pipeline=_resource_value(history, "installer_pipeline", PublishedPipeline, now),
+        configuration_pipeline=_resource_value(
+            history, "configuration_pipeline", PublishedPipeline, now
+        ),
+        configured_lza_version=_version_value(
+            history, "configured_lza_version", stack.latest_outcome, now
+        ),
+        deployed_lza_version=_version_value(
+            history, "deployed_lza_version", stack.latest_outcome, now
+        ),
+    )
+    return GenerationDetail(
+        id=generation.id,
+        customer_id=generation.customer_id,
+        status=generation.status.value,
+        installer_stack_id=generation.installer_stack_id,
+        opened_by_collection_started_at=generation.opened_by_collection_started_at,
+        closed_at=generation.closed_at,
+        last_received_at=last_received,
+        stale=elapsed is None or elapsed >= stale_after,
+        current_view=current,
+    )

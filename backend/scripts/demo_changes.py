@@ -5,11 +5,11 @@ import json
 import os
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import httpx2
 from pydantic import ValidationError
 
-from lza_registry.schemas import InstallationCreate
 from lza_registry.snapshot_schema import ObservationOutcome, SnapshotIntake
 
 CUSTOMER_ID = "demo"
@@ -43,16 +43,15 @@ class DemoError(Exception):
     pass
 
 
-def build_snapshots(installation_id: str, now: datetime) -> list[SnapshotIntake]:
+def build_snapshots(customer_id: str, stack_id: str, now: datetime) -> list[SnapshotIntake]:
     state = {
-        "schema_version": 1,
-        "customer_id": CUSTOMER_ID,
-        "installation_id": installation_id,
+        "schema_version": 2,
+        "customer_id": customer_id,
         "management_account_id": ACCOUNT_ID,
         "home_region": REGION,
         "configured_lza_version": "v1.16.0",
         "deployed_lza_version": "v1.16.0",
-        "installer_stack": {"name": STACK_NAME, "stack_id": STACK_ID, "status": "UPDATE_COMPLETE"},
+        "installer_stack": {"name": STACK_NAME, "stack_id": stack_id, "status": "UPDATE_COMPLETE"},
         "configuration_repository": {"type": "codecommit", "location": "aws-accelerator-config"},
         "installer_pipeline": {
             "name": "AWSAccelerator-Installer",
@@ -133,12 +132,16 @@ def build_snapshots(installation_id: str, now: datetime) -> list[SnapshotIntake]
         timestamp = now - timedelta(minutes=len(steps) - index - 1)
         for name in RESOURCE_FIELDS:
             resource = state[name].copy()
+            outcome = resource.pop("outcome", ObservationOutcome.OBSERVED)
             resource["observation"] = {
-                "outcome": resource.pop("outcome", ObservationOutcome.OBSERVED),
-                "observed_at": timestamp,
+                "outcome": outcome,
+                "observed_at": timestamp
+                if outcome in (ObservationOutcome.OBSERVED, ObservationOutcome.ABSENT)
+                else None,
                 "last_attempt_at": timestamp,
             }
             payload[name] = resource
+        payload["collection_started_at"] = timestamp - timedelta(seconds=30)
         snapshots.append(SnapshotIntake.model_validate(payload))
     return snapshots
 
@@ -200,57 +203,81 @@ def format_changes(page: dict) -> str:
 
 
 def seed_demo(
-    client: httpx2.Client, installation: InstallationCreate, snapshots: list[SnapshotIntake]
+    client: httpx2.Client,
+    customer_id: str,
+    stack_id: str,
+    snapshots: list[SnapshotIntake],
 ) -> str:
     customer = client.post(
-        "api/v1/customers", json={"id": CUSTOMER_ID, "display_name": "Demo (synthetic data)"}
+        "api/v1/customers",
+        json={
+            "id": customer_id,
+            "display_name": "Demo (synthetic data)",
+            "expected_management_account_id": ACCOUNT_ID,
+            "expected_home_region": REGION,
+            "expected_installer_stack_name": STACK_NAME,
+        },
     )
-    if customer.status_code != 409:
-        require_success(customer, "Could not register demo customer")
+    require_success(customer, "Could not register demo customer; choose a fresh --customer-id")
+    generations = client.get(f"api/v1/customers/{customer_id}/generations")
+    require_success(generations, "Could not read the initial generation")
+    generation_id = generations.json()[0]["id"]
 
-    registration = client.post(
-        f"api/v1/customers/{CUSTOMER_ID}/installations", json=installation.model_dump(mode="json")
-    )
-    if registration.status_code == 409:
-        require_success(
-            registration,
-            "Installation already exists. Use a different --installation-id or use --close",
-        )
-    require_success(registration, "Could not register demo installation")
-
-    path = f"api/v1/installations/{installation.id}"
     for step, snapshot in enumerate(snapshots, start=1):
-        response = client.post(f"{path}/snapshots", json=snapshot.model_dump(mode="json"))
+        response = client.post(
+            f"api/v1/customers/{customer_id}/snapshots",
+            json=snapshot.model_dump(mode="json"),
+        )
         require_success(response, f"Could not publish snapshot {step} of {len(snapshots)}")
 
-    response = client.get(f"{path}/changes", params={"limit": 200})
+    response = client.get(
+        f"api/v1/customers/{customer_id}/generations/{generation_id}/changes",
+        params={"limit": 200},
+    )
     require_success(response, "Could not read demo changes")
-    return format_changes(response.json())
+    return f"Customer: {customer_id}\nStack: {stack_id}\n{format_changes(response.json())}"
 
 
-def close_demo(client: httpx2.Client, installation: InstallationCreate) -> str:
-    path = f"api/v1/installations/{installation.id}"
-    response = client.get(path)
-    require_success(response, "Could not look up demo installation")
-    current = response.json()
-    expected = installation.model_dump() | {"customer_id": CUSTOMER_ID}
-    if any(current.get(key) != value for key, value in expected.items()) or current.get(
-        "installer_stack_id"
-    ) not in {None, STACK_ID}:
-        raise DemoError("Refusing to close an installation that does not match the synthetic demo.")
-    response = client.post(f"{path}/close")
-    require_success(response, "Could not close demo installation")
+def close_demo(client: httpx2.Client, customer_id: str) -> str:
+    response = client.get(f"api/v1/customers/{customer_id}")
+    require_success(response, "Could not look up demo customer")
+    customer = response.json()
+    if any(
+        customer.get(field) != value
+        for field, value in (
+            ("expected_management_account_id", ACCOUNT_ID),
+            ("expected_home_region", REGION),
+            ("expected_installer_stack_name", STACK_NAME),
+        )
+    ):
+        raise DemoError("Refusing to close a customer that does not match the synthetic demo.")
+    generations = client.get(f"api/v1/customers/{customer_id}/generations")
+    require_success(generations, "Could not list demo generations")
+    active = next((item for item in generations.json() if item["status"] == "ACTIVE"), None)
+    if active is None:
+        raise DemoError("The demo customer has no active generation.")
+    response = client.post(
+        f"api/v1/customers/{customer_id}/generations/{active['id']}/close",
+        json={"reason": "Synthetic observed-changes demo complete"},
+    )
+    require_success(response, "Could not close demo generation")
     result = response.json()
-    return f"{result['id']}: {result['status']} at {result['closed_at']}"
+    return f"{customer_id} / {result['id']}: {result['status']} at {result['closed_at']}"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8081", help="Loopback registry base URL")
     parser.add_argument("--token-env", default="REGISTRY_ADMIN_TOKEN", help="Token variable name")
-    parser.add_argument("--installation-id", default="demo-changes")
-    parser.add_argument("--close", action="store_true", help="Close an existing demo installation")
+    parser.add_argument("--customer-id", help="Customer ID (randomly generated unless supplied)")
+    parser.add_argument(
+        "--close", action="store_true", help="Close the customer's active generation"
+    )
     args = parser.parse_args()
+    if args.close and not args.customer_id:
+        parser.error("--customer-id is required with --close")
+    customer_id = args.customer_id or f"demo-{uuid4().hex[:8]}"
+    stack_id = STACK_ID.rsplit("/", 1)[0] + f"/{uuid4()}"
     token = os.environ.get(args.token_env)
     if not token:
         parser.error(f"Set {args.token_env} to the local registry administrator token and rerun.")
@@ -264,12 +291,6 @@ def main() -> None:
 
     try:
         url = loopback_url(args.url)
-        installation = InstallationCreate(
-            id=args.installation_id,
-            expected_management_account_id=ACCOUNT_ID,
-            expected_home_region=REGION,
-            expected_installer_stack_name=STACK_NAME,
-        )
         with httpx2.Client(
             base_url=url,
             headers={"Authorization": f"Bearer {token}"},
@@ -278,10 +299,10 @@ def main() -> None:
             timeout=10,
         ) as client:
             if args.close:
-                result = close_demo(client, installation)
+                result = close_demo(client, customer_id)
             else:
-                snapshots = build_snapshots(installation.id, datetime.now(UTC))
-                result = seed_demo(client, installation, snapshots)
+                snapshots = build_snapshots(customer_id, stack_id, datetime.now(UTC))
+                result = seed_demo(client, customer_id, stack_id, snapshots)
     except DemoError as error:
         raise SystemExit(redact(str(error))) from None
     except httpx2.RequestError:

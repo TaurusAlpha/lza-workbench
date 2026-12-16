@@ -1,62 +1,227 @@
-"""Validate snapshot identity and persist accepted snapshots."""
+"""Validate and append customer-centric v2 snapshots."""
 
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from lza_registry.models import Installation, InstallationStatus, Snapshot
+from lza_registry.models import Customer, Generation, GenerationStatus, Snapshot
 from lza_registry.snapshot_schema import ObservationOutcome, SnapshotIntake
+
+CLOCK_SKEW = timedelta(minutes=5)
 
 
 class SnapshotConflictError(Exception):
-    pass
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
 
 
-def _snapshot_conflict(installation: Installation, body: SnapshotIntake) -> str | None:
-    if installation.status == InstallationStatus.CLOSED:
-        return "Installation is closed. Register a new installation under the same customer."
-    expected_fields = (
-        ("installation_id", installation.id, body.installation_id),
-        ("customer_id", installation.customer_id, body.customer_id),
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _validate_scope(customer: Customer, body: SnapshotIntake) -> None:
+    if customer.id != body.customer_id:
+        raise SnapshotConflictError(
+            "CUSTOMER_ID_CONFLICT",
+            f"customer_id mismatch. Expected {customer.id!r}, received {body.customer_id!r}.",
+        )
+    expected = (
         (
             "management_account_id",
-            installation.expected_management_account_id,
+            customer.expected_management_account_id,
             body.management_account_id,
         ),
-        ("home_region", installation.expected_home_region, body.home_region),
+        ("home_region", customer.expected_home_region, body.home_region),
         (
             "installer_stack.name",
-            installation.expected_installer_stack_name,
+            customer.expected_installer_stack_name,
             body.installer_stack.name,
         ),
     )
-    for field, expected, received in expected_fields:
-        if expected != received:
-            return f"{field} mismatch. Expected {expected!r}, received {received!r}."
+    for field, expected_value, received in expected:
+        if expected_value != received:
+            raise SnapshotConflictError(
+                "TARGET_IDENTITY_CONFLICT",
+                f"{field} mismatch. Expected {expected_value!r}, received {received!r}.",
+            )
 
-    if (
-        installation.installer_stack_id is not None
-        and body.installer_stack.stack_id is not None
-        and installation.installer_stack_id != body.installer_stack.stack_id
+
+def _validate_clock(body: SnapshotIntake, now: datetime) -> datetime:
+    started = _utc(body.collection_started_at)
+    if started > now + CLOCK_SKEW:
+        raise SnapshotConflictError(
+            "AMBIGUOUS_CLOCK",
+            "collection_started_at is implausibly ahead of the registry clock.",
+        )
+
+    for resource in (
+        body.installer_stack,
+        body.configuration_repository,
+        body.installer_pipeline,
+        body.configuration_pipeline,
     ):
-        return "Installer stack was recreated. Register a new installation under the same customer."
-    return None
+        observation = resource.observation
+        for timestamp in (observation.observed_at, observation.last_attempt_at):
+            if timestamp is None:
+                continue
+            evidence = _utc(timestamp)
+            if evidence > now + CLOCK_SKEW:
+                raise SnapshotConflictError(
+                    "AMBIGUOUS_CLOCK",
+                    "A resource timestamp is implausibly ahead of the registry clock.",
+                )
+            if evidence + CLOCK_SKEW < started:
+                raise SnapshotConflictError(
+                    "AMBIGUOUS_COLLECTION_TIME",
+                    "Resource evidence predates collection_started_at beyond "
+                    "the supported clock skew.",
+                )
+    return started
 
 
-def accept_snapshot(
-    session: Session, installation_id: str, body: SnapshotIntake
-) -> Snapshot | None:
-    """Lock the installation while validating identity, binding its stack, and appending history."""
-    installation = session.get(Installation, installation_id, with_for_update=True)
-    if installation is None:
+def _stack_arn_matches_target(stack_id: str, account_id: str, region: str, stack_name: str) -> bool:
+    parts = stack_id.split(":")
+    return (
+        len(parts) == 6
+        and parts[2] == "cloudformation"
+        and parts[3] == region
+        and parts[4] == account_id
+        and len(parts[5].split("/")) == 3
+        and parts[5].startswith(f"stack/{stack_name}/")
+        and bool(parts[5].rsplit("/", 1)[-1])
+    )
+
+
+def accept_snapshot(session: Session, customer_id: str, body: SnapshotIntake) -> Snapshot | None:
+    """Serialize by customer, validate identity and timing, then append atomically."""
+    customer = session.get(Customer, customer_id, with_for_update=True)
+    if customer is None:
         return None
-    if conflict := _snapshot_conflict(installation, body):
-        raise SnapshotConflictError(conflict)
+    _validate_scope(customer, body)
+    started = _validate_clock(body, datetime.now(UTC))
+
+    stack = body.installer_stack
+    outcome = stack.observation.outcome
+    stack_id = stack.stack_id
+    if outcome == ObservationOutcome.OBSERVED:
+        if stack_id is None:
+            raise SnapshotConflictError(
+                "LIVE_OBSERVATION_REQUIRED",
+                "OBSERVED installer observations require a stack ID.",
+            )
+        if not _stack_arn_matches_target(
+            stack_id,
+            customer.expected_management_account_id,
+            customer.expected_home_region,
+            customer.expected_installer_stack_name,
+        ):
+            raise SnapshotConflictError(
+                "TARGET_IDENTITY_CONFLICT",
+                "Observed stack ARN does not match the registered account, region, and stack name.",
+            )
+
+    closed = list(
+        session.scalars(
+            select(Generation)
+            .where(
+                Generation.customer_id == customer_id,
+                Generation.status == GenerationStatus.CLOSED,
+                Generation.installer_stack_id.is_not(None),
+            )
+            .order_by(Generation.closed_at.desc())
+        )
+    )
+    if outcome == ObservationOutcome.OBSERVED and stack_id is not None:
+        for generation in closed:
+            if generation.installer_stack_id == stack_id:
+                raise SnapshotConflictError(
+                    "CLOSED_GENERATION",
+                    "Observed stack ID belongs to a closed generation.",
+                )
+
+    active = session.scalar(
+        select(Generation).where(
+            Generation.customer_id == customer_id,
+            Generation.status == GenerationStatus.ACTIVE,
+        )
+    )
+    latest_closed = session.scalar(
+        select(Generation.closed_at)
+        .where(
+            Generation.customer_id == customer_id,
+            Generation.status == GenerationStatus.CLOSED,
+        )
+        .order_by(Generation.closed_at.desc())
+        .limit(1)
+    )
+    if latest_closed is not None:
+        closed_at = _utc(latest_closed)
+        if started <= closed_at + CLOCK_SKEW:
+            raise SnapshotConflictError(
+                "STALE_GENERATION_OBSERVATION",
+                "collection_started_at is not demonstrably later than the latest closure.",
+            )
 
     if (
-        installation.installer_stack_id is None
-        and body.installer_stack.observation.outcome == ObservationOutcome.OBSERVED
+        active is not None
+        and active.opened_by_collection_started_at is not None
+        and outcome != ObservationOutcome.OBSERVED
+        and started < _utc(active.opened_by_collection_started_at)
     ):
-        installation.installer_stack_id = body.installer_stack.stack_id
-    snapshot = Snapshot(installation_id=installation.id, payload=body.model_dump(mode="json"))
+        raise SnapshotConflictError(
+            "STALE_GENERATION_OBSERVATION",
+            "This identity-less collection started before the active generation was opened.",
+        )
+
+    if active is None:
+        if outcome != ObservationOutcome.OBSERVED or stack_id is None:
+            raise SnapshotConflictError(
+                "NO_ACTIVE_GENERATION",
+                "No active generation exists and this collection has no eligible live stack ID.",
+            )
+        active = Generation(
+            id=f"g-{uuid4().hex}",
+            customer_id=customer_id,
+            status=GenerationStatus.ACTIVE,
+            installer_stack_id=stack_id,
+            opened_by_collection_started_at=started,
+        )
+        session.add(active)
+        session.flush()
+
+    if outcome == ObservationOutcome.OBSERVED:
+        if active.installer_stack_id is None:
+            evidence = _utc(body.installer_stack.observation.observed_at)
+            comparable: datetime | None = None
+            for payload in session.scalars(
+                select(Snapshot.payload).where(Snapshot.generation_id == active.id)
+            ):
+                resource = payload.get("installer_stack", {})
+                observation = resource.get("observation", {})
+                if observation.get("outcome") in ("OBSERVED", "ABSENT"):
+                    timestamp = observation.get("observed_at")
+                    if timestamp:
+                        prior = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+                        if comparable is None or _utc(prior) > comparable:
+                            comparable = _utc(prior)
+            if comparable is not None:
+                if evidence <= comparable:
+                    raise SnapshotConflictError(
+                        "STALE_BINDING_OBSERVATION",
+                        "A newer or equally timed comparable installer observation exists.",
+                    )
+            active.installer_stack_id = stack_id
+        elif active.installer_stack_id != stack_id:
+            raise SnapshotConflictError(
+                "STACK_ID_CONFLICT",
+                "Observed stack ID differs from the active generation binding.",
+            )
+
+    snapshot = Snapshot(generation_id=active.id, payload=body.model_dump(mode="json"))
     session.add(snapshot)
     session.commit()
     return snapshot

@@ -1,6 +1,15 @@
 # Local GUI migration inventory
 
-The registry already provides customer and installation identity, lifecycle, installation list/detail, snapshot intake, and observed changes. The snapshots contain installer stack identity/status, configured and deployed versions, repository type/location, and both pipelines’ latest execution IDs/statuses, with collection outcome and freshness. Local readiness, detailed diagnostics, and job execution are new. **AWS** below means the engineer’s local execution context, typically a profile and optional assumed role. **Local job** means a worker job with a pre-bound local workspace. The current GUI uses `lza-workspace.yaml` for declarative settings and `.lza/state.json` for observations and operation records. [Registry API](../backend/src/lza_registry/api.py) · [Snapshot model](../backend/src/lza_registry/snapshot_schema.py) · [Roadmap](../ROADMAP.md#unified-web-interface-and-local-job-execution)
+The central registry provides customer identity, internal generation lifecycle, snapshot intake,
+generation status, and observed changes. Its snapshots contain installer stack identity/status,
+configured and deployed versions, repository type/location, and both pipelines’ latest execution
+IDs/statuses, with collection outcome and freshness. Local readiness, detailed diagnostics, and job
+execution are new. **AWS** below means the engineer’s local execution context, typically a profile
+and optional assumed role. **Local job** means a planned worker job with a pre-bound local
+workspace. The current GUI uses `lza-workspace.yaml` for declarative settings and `.lza/state.json`
+for observations and operation records. [Registry API](../backend/src/lza_registry/api.py) ·
+[Snapshot model](../backend/src/lza_registry/snapshot_schema.py) ·
+[Roadmap](../ROADMAP.md#unified-web-interface-and-local-job-execution)
 
 ## Screens and panels
 
@@ -8,7 +17,7 @@ The registry already provides customer and installation identity, lifecycle, ins
 
 The shell shows the selected customer and directory, browser recents, navigation, refresh and theme, and an AWS live/offline pill. `GET /api/workspace/active` calls `load_workspace_context` for customer, path, version and `WorkspaceAssessment` flags. Opening a recent workspace calls `POST /api/workspace/open` → `load_workspace_context` and changes the process-wide selection, clearing its cache and prepared import. Both need local metadata and no AWS. The active check catches all exceptions and shows a failed load as no active workspace. Global Refresh reloads the current view, bypassing relevant status caches.
 
-The AWS pill uses the last supplied status response. The offline panel toggles details, remembers dismissal in browser storage, and can copy a suggested SSO command. SSO happens outside the GUI. Configuration and Pipeline supply only liveness/error to the pill, so profile/region/account context can drop out. Theme, clipboard, and panel controls are browser actions. Central installation selection is already covered. Opening a disk path belongs in local setup because the path is meaningful only on the engineer’s machine. [Shell](../workbench/src/lza_workbench/interfaces/web/static/js/app.js) · [Routes](../workbench/src/lza_workbench/interfaces/web/status.py)
+The AWS pill uses the last supplied status response. The offline panel toggles details, remembers dismissal in browser storage, and can copy a suggested SSO command. SSO happens outside the GUI. Configuration and Pipeline supply only liveness/error to the pill, so profile/region/account context can drop out. Theme, clipboard, and panel controls are browser actions. Central customer and generation navigation belongs in the registry frontend. Opening a disk path belongs in local setup because the path is meaningful only on the engineer’s machine. [Shell](../workbench/src/lza_workbench/interfaces/web/static/js/app.js) · [Routes](../workbench/src/lza_workbench/interfaces/web/status.py)
 
 ### Welcome and Recent Workspaces
 

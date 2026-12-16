@@ -1,10 +1,9 @@
 """Versioned wire contract for snapshots published to the registry."""
 
-from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from lza_registry.schemas import ManagementAccountId
 
@@ -36,8 +35,17 @@ class _SnapshotModel(BaseModel):
 
 class ResourceObservation(_SnapshotModel):
     outcome: ObservationOutcome
-    observed_at: datetime | None
-    last_attempt_at: datetime | None
+    observed_at: AwareDatetime | None
+    last_attempt_at: AwareDatetime | None
+
+    @model_validator(mode="after")
+    def require_outcome_timestamp(self) -> "ResourceObservation":
+        if self.outcome in (ObservationOutcome.OBSERVED, ObservationOutcome.ABSENT):
+            if self.observed_at is None:
+                raise ValueError(f"{self.outcome.value} observations require observed_at")
+        elif self.outcome != ObservationOutcome.NOT_COLLECTED and self.last_attempt_at is None:
+            raise ValueError(f"{self.outcome.value} observations require last_attempt_at")
+        return self
 
 
 class PublishedInstallerStack(_SnapshotModel):
@@ -61,10 +69,10 @@ class PublishedConfigurationRepository(_SnapshotModel):
 
 
 class SnapshotIntake(_SnapshotModel):
-    schema_version: Literal[1]
+    schema_version: Literal[2]
     customer_id: PublicationId
-    installation_id: PublicationId
-    management_account_id: ManagementAccountId | None
+    collection_started_at: AwareDatetime
+    management_account_id: ManagementAccountId
     home_region: Annotated[str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)+$")]
     configured_lza_version: LzaVersion
     deployed_lza_version: LzaVersion | None
@@ -75,9 +83,9 @@ class SnapshotIntake(_SnapshotModel):
 
     @field_validator("schema_version", mode="before")
     @classmethod
-    def require_supported_version(cls, value: object) -> int:
-        if type(value) is not int or value != 1:
-            raise ValueError("Unsupported schema_version. Supported versions: 1")
+    def require_v2(cls, value: object) -> int:
+        if type(value) is not int or value != 2:
+            raise ValueError("Unsupported schema_version. Supported version: 2")
         return value
 
 

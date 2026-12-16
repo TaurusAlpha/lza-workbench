@@ -16,7 +16,7 @@ Engineer machine                                      Central deployment
 
 | | Workbench | Central server |
 | --- | --- | --- |
-| Purpose | Set up and operate the active LZA workspace. Publish observations on demand. | Register customers and installations. Store and display published observations. |
+| Purpose | Set up and operate the active LZA workspace. Publish observations on demand. | Register customers, retain installation generations, and display published observations. |
 | Backend | Local FastAPI in `workbench/src/lza_workbench/interfaces/web/` | Registry FastAPI in `backend/` |
 | Frontend | Bundled HTML, CSS, and JavaScript for the Local GUI | React, TypeScript, and Mantine in `frontend/`. The server serves the bundle and the browser runs it. |
 | AWS access | Uses the engineer's local AWS credentials for operations and observations. | Reads published observations from PostgreSQL. |
@@ -35,15 +35,17 @@ Engineer machine                                      Central deployment
   Interface and Local Job Execution" direction in ROADMAP.md may replace it.
 - **Server** is the Compose `server` container that runs the Backend and serves the built Frontend.
 - **Backend** is the central FastAPI application that implements the registry API.
-- **Frontend** is the central browser application for viewing installations and their published status.
-  Its **Observed changes** column shows a seven-day count. A `+` marks a lower bound. Open the
-  count for the installation's read-only history.
-- **Registry** is the Backend's current function of managing customers, installations, and snapshots.
+- **Frontend** is the central browser application for viewing customers, active generation status,
+  snapshots, and Observed Changes. Its customer list shows a seven-day change count; a `+` marks a
+  lower bound. Customer detail retains generation-scoped history.
+- **Registry** is the Backend's current function of managing customers, generations, and snapshots.
 - **Workspace** is a local directory with configuration and state used to operate an LZA deployment.
-- **Customer** is the registry record that groups installations belonging to one customer.
-- **Installation** is the registry record for one LZA deployment under a customer. Multiple
-  workspaces can link to it, and a fresh deployment after uninstall gets a new record.
-- **Snapshot** is one versioned publication of observed installation status, stored with its receipt time.
+- **Customer** is the registry record that owns target expectations and groups generations.
+- **Generation** is the internal record for one LZA deployment under a customer. A customer has at
+  most one active generation and retains prior generations for history.
+- **Snapshot** is one versioned publication of observed customer deployment status, stored with
+  its generation and receipt time.
+- **Worker and job execution** remain planned; no worker commands or job queue are implemented.
 
 ## Repository Overview
 
@@ -205,15 +207,15 @@ workbench/src/lza_workbench/                                  # LZA Workbench pa
 backend/src/lza_registry/                                     # Central service for registering LZA customers and installations.
 ├── api.py                                                    # Administrator endpoints for registry lifecycle, snapshots, status, and change feeds.
 ├── auth.py                                                   # Administrator bearer-token configuration and authentication.
-├── changes.py                                                # Derive and page observed installation changes from accepted snapshot history.
+├── changes.py                                                # Derive and page generation-scoped observed changes from snapshot history.
 ├── db.py                                                     # PostgreSQL connection and request-scoped sessions.
-├── intake.py                                                 # Validate snapshot identity and persist accepted snapshots.
-├── lifecycle.py                                              # Persist and query registry customer and installation lifecycle records.
+├── intake.py                                                 # Validate and append customer-centric v2 snapshots.
+├── lifecycle.py                                              # Persist and query registry customer and generation lifecycle records.
 ├── main.py                                                   # FastAPI startup, validation errors, liveness, and web serving for the registry.
-├── models.py                                                 # Customer, installation, and snapshot records persisted in PostgreSQL.
+├── models.py                                                 # Customer, generation, and snapshot records persisted in PostgreSQL.
 ├── schemas.py                                                # Typed API contracts for registry registration, lookup, and health.
 ├── snapshot_schema.py                                        # Versioned wire contract for snapshots published to the registry.
-└── snapshot_view.py                                          # Read-time installation views built from the latest publication and observed values.
+└── snapshot_view.py                                          # Project generation status from timestamp-ordered v2 snapshot history.
 ```
 <!-- END GENERATED APPLICATION TREE -->
 

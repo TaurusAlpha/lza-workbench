@@ -1,7 +1,7 @@
 import { MantineProvider, Table } from '@mantine/core';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vitest';
-import { ObservedChangesList, RecentChangesCell, summarizeRecentChanges } from './InstallationTable';
+import { ObservedChangesList, RecentChangesCell, summarizeRecentChanges } from './CustomerTable';
 import type { components } from './api.generated';
 
 type ObservedChange = components['schemas']['ObservedChange'];
@@ -9,7 +9,7 @@ type ChangesPage = components['schemas']['ChangesPage'];
 
 const absence: ObservedChange = {
   customer_id: 'example',
-  installation_id: 'one',
+  generation_id: 'g-one',
   field: 'installer_stack',
   category: 'resource_absent',
   severity: 'WARNING',
@@ -22,11 +22,11 @@ const absence: ObservedChange = {
   actor: 'unknown',
 };
 
-function renderCount(page: ChangesPage, installationId = 'one') {
+function renderCount(page: ChangesPage, customerId = 'example') {
   return renderToStaticMarkup(
     <MantineProvider>
       <Table><Table.Tbody><Table.Tr>
-        <RecentChangesCell installationId={installationId} recent={summarizeRecentChanges(page)}
+        <RecentChangesCell customerId={customerId} recent={summarizeRecentChanges(page)}
           onOpen={() => undefined} />
       </Table.Tr></Table.Tbody></Table>
     </MantineProvider>,
@@ -38,20 +38,20 @@ test('labels a truncated count as a lower bound, including rows missing from the
     items: [
       absence,
       { ...absence, current_snapshot_id: 3 },
-      { ...absence, installation_id: 'two' },
+      { ...absence, customer_id: 'other' },
     ],
     total: 4,
   };
   expect(renderCount(page)).toContain('>2+</span>');
-  expect(renderCount(page, 'three')).toContain('>0+</span>');
+  expect(renderCount(page, 'other-customer')).toContain('>0+</span>');
 });
 
-test('highlights a warning for the affected installation only', () => {
+test('highlights a warning for the affected customer only', () => {
   const page = { items: [absence], total: 1 };
   expect(renderCount(page)).toMatch(/class="[^"]*\bchanges-warning\b/);
   expect(renderCount(page)).toContain('>Warning</span>');
-  expect(renderCount(page, 'two')).not.toContain('changes-warning');
-  expect(renderCount(page, 'two')).toContain('>—</span>');
+  expect(renderCount(page, 'other')).not.toContain('changes-warning');
+  expect(renderCount(page, 'other')).toContain('>—</span>');
 });
 
 test('shows an absent value, the receipt tooltip, and Actor unknown in the history', () => {

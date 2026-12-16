@@ -1,13 +1,22 @@
 # Local Job Execution Design
 
-This document defines the architecture for requesting LZA operations from the central frontend (`frontend/`) and executing them on an engineer's machine via a local Workbench worker (`lza worker`). Settled constraints:
+This document defines the planned architecture for requesting LZA operations from the central
+frontend (`frontend/`) and executing them on an engineer's machine via a local Workbench worker
+(`lza worker`). The customer-centric registry and snapshot publisher are implemented; job
+coordination and worker execution are not.
 
-- **Customer-centric model:** A customer has at most one `ACTIVE` LZA installation (an internal generation with a server-generated ID that is never typed by users). `lza-workspace.yaml`, the UI, and the API paths address `customer_id`. Expectations (`expected_management_account_id`, `expected_home_region`, `expected_installer_stack_name`) are set once at customer registration and copied to each generation; a different account or region means a different customer.
+- **Customer-centric model:** A customer has at most one `ACTIVE` LZA installation (an internal generation with a server-generated ID that is never typed by users). `lza-workspace.yaml`, the UI, and the API paths address `customer_id`. Target expectations (`expected_management_account_id`, `expected_home_region`, `expected_installer_stack_name`) belong to the customer; a different account or region means a different customer.
 - **Generation lifecycle:** Registration opens the first generation. Explicit administrator
   action closes the reviewed generation. Eligible live evidence of a new stack opens a successor
   when no active generation exists. Confirmed terminal uninstall reporting is a later closure path.
-  See [Registry Contract v2](registry-contract.md#planned-v2) for conflicts and observation ordering.
-- **Credentials & local mapping:** The central server (`backend/` + PostgreSQL) keeps the customer registry and job metadata; it never holds AWS credentials or executes AWS operations. The local Workbench worker polls over outbound HTTPS and executes using the engineer's local AWS profile. The mapping `customer_id -> local workspace + AWS profile` remains on the engineer's machine and is never sent to the server.
+  See the [current Registry Contract v2](registry-contract.md#current-contract) for conflicts and
+  observation ordering.
+- **Credentials & local mapping (planned worker phase):** The central server (`backend/` +
+  PostgreSQL) will keep the customer registry and job metadata; it will never hold AWS credentials
+  or execute AWS operations. The local Workbench worker will poll over outbound HTTPS and execute
+  using the engineer's local AWS profile. The mapping
+  `customer_id -> local workspace + AWS profile` remains on the engineer's machine and is never
+  sent to the server.
 - **Destructive operations & interfaces:** The planned central UI offers read-only uninstall
   preview and a terminal hand-off. The CLI remains usable without the server. The Local GUI
   remains during migration and the first worker slice uses a single administrator.
@@ -298,7 +307,7 @@ Classification: **R** = Read-only, **M** = Mutating, **D** = Destructive (termin
 
 - **Phase 5 (Uninstall hand-off & generation closure):** The planned central UI runs `uninstall.plan` (Phase 2), displays the reviewed plan, `plan_digest`, and any `discovery_findings`, and offers `lza uninstall --plan-digest <digest>` with the equivalent CLI scope/options for the engineer to run in their terminal. An uninstall report must identify the bound stack and match the active generation at close time. Delayed reports for prior generations leave the current generation intact. Explicit administrator close is available with Registry Contract v2.
 
-### 11. The First Slice: Framework + `status.publish`
+### 11. Planned First Slice: Framework + `status.publish`
 
 - **Scope:** Minimal customer-centric job queue/lease/completion framework plus one read-only job type: `status.publish` ("publish status now"), after the registry contract migration to customer-centric URLs (Section 12).
 - **Options:**
@@ -317,17 +326,18 @@ Classification: **R** = Read-only, **M** = Mutating, **D** = Destructive (termin
   5. **Disallowed job type:** Enqueue any job type other than `status.publish` -> worker does not claim/execute it (or rejects with `JOB_TYPE_NOT_ALLOWED`).
   6. **Zero incidental local writes (Risk 4):** Compare mtime/contents of `.lza/state.json` and `AWSAccelerator-InstallerStack.template` before and after `status.publish` -> unchanged.
 
-### 12. Registry Contract Migration
+### 12. Registry Contract v2 Cutover
 
-Implement [Registry Contract v2](registry-contract.md#planned-v2) before the read-only worker.
-The contract owns intake, lifecycle, history and cutover decisions. The first worker uses the same
-customer-centric publication path as the CLI.
+Registry Contract v2 is implemented across the backend, Workbench publisher and frontend. Its
+customer-centric intake, lifecycle, history, and cutover behavior is defined in the
+[current contract](registry-contract.md#current-contract). PostgreSQL-backed verification remains
+pending. A future read-only worker will reuse the same customer-centric publication path as the CLI.
 
 ### Phase gates
 
 | Phase | Requirements |
 | --- | --- |
-| 0 · Registry v2, then `status.publish` | Resolve migration inputs and preserve readable history. Reuse explicit-target publication, keep the worker read-only in AWS and on the workspace, and expire lost leases to `interrupted`. |
+| 0 · Registry v2, then `status.publish` | Registry v2 cutover is implemented; isolated PostgreSQL verification remains pending. Worker jobs, explicit-target publication reuse, and lease-expiry handling remain planned. |
 | 1 · AWS reads | Explicit targets and execution IDs, credential failure reporting, bounded and redacted diagnostics. |
 | 2 · Workspace reads and plans | Side-effect-free previews, opaque binding identity/revision on workspace-dependent plans, and structured discovery findings on uninstall previews. |
 | 3 · First mutation | Scoped worker credentials, authorized confirmation bound to a plan, apply affinity where required, central recovery gate, shared local operation lock and recovery marker, and durable step outcomes. |

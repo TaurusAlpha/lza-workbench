@@ -40,9 +40,10 @@ Out of scope:
 The application is workspace-based.
 
 Each local workspace is an independent execution context outside this repository. Multiple local
-workspaces may refer to the same LZA installation. The central registry owns customer and
-installation identity. The accepted registry direction is customer-centric, with at most one
-active internal generation per customer and retained history across reinstalls.
+workspaces may refer to the same LZA installation. The central registry owns customer target
+metadata and internal installation generations. The accepted registry direction is
+customer-centric, with at most one active generation per customer and retained history across
+reinstalls.
 
 Example:
 
@@ -73,7 +74,8 @@ It remains a single human-readable document (`WorkspaceConfig`) with separated l
 ### Runtime State
 
 `.lza/state.json` stores local operational information discovered or produced during command execution.
-The central service stores customer and installation metadata and published AWS observations.
+The central service stores customer target metadata, installation generations, and published AWS
+observations.
 `lza-workspace.yaml` remains the declarative source of truth for the local workspace, and customer-owned
 configuration stays in the customer's repository or bucket.
 
@@ -192,10 +194,11 @@ The Web GUI is the primary planned interactive interface. The CLI remains a supp
 for automation, debugging, SSH, and advanced use. Both should expose meaningful LZA actions rather
 than low-level AWS resource operations directly.
 
-The central interface design uses an outbound local worker over HTTPS. The server stores
+The planned central interface design uses an outbound local worker over HTTPS. The server stores
 observations and coordinates jobs. AWS authentication, workspace bindings and execution remain on
 the engineer's machine. The CLI remains usable when the server is unreachable. Destructive
-execution stays in the terminal as capabilities migrate from the Local GUI.
+execution stays in the terminal as capabilities migrate from the Local GUI. The customer-centric
+registry and publisher are implemented; worker commands and job coordination remain planned.
 
 General principles:
 

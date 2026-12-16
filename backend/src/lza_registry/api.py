@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import AwareDatetime
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lza_registry import lifecycle
@@ -11,17 +12,18 @@ from lza_registry.auth import require_admin
 from lza_registry.changes import ChangeSeverity, ChangesPage, read_changes_page
 from lza_registry.db import RegistrySession
 from lza_registry.intake import SnapshotConflictError, accept_snapshot
-from lza_registry.models import Customer, Installation, InstallationStatus
+from lza_registry.models import Customer, Generation, GenerationStatus, Snapshot
 from lza_registry.schemas import (
     CustomerCreate,
     CustomerResponse,
-    InstallationCreate,
-    InstallationResponse,
+    GenerationClose,
+    GenerationResponse,
     RegistryError,
     RegistryId,
+    SnapshotHistoryResponse,
 )
 from lza_registry.snapshot_schema import SnapshotAccepted, SnapshotIntake
-from lza_registry.snapshot_view import InstallationDetail, InstallationListItem, installation_views
+from lza_registry.snapshot_view import GenerationDetail, generation_view
 
 router = APIRouter(
     prefix="/api/v1",
@@ -40,10 +42,30 @@ def require_customer(session: Session, customer_id: str) -> Customer:
     return customer
 
 
-def require_installation(installation: Installation | None) -> Installation:
-    if installation is None:
-        raise HTTPException(status_code=404, detail="Installation not found")
-    return installation
+@router.get(
+    "/customers/{customer_id}/generations/{generation_id}/snapshots",
+    operation_id="listGenerationSnapshots",
+    responses=not_found,
+)
+def list_generation_snapshots(
+    customer_id: RegistryId,
+    generation_id: RegistryId,
+    session: RegistrySession,
+) -> list[SnapshotHistoryResponse]:
+    require_customer(session, customer_id)
+    generation = session.get(Generation, generation_id)
+    if generation is None or generation.customer_id != customer_id:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    return [
+        SnapshotHistoryResponse(
+            id=snapshot.id,
+            received_at=snapshot.received_at,
+            payload=snapshot.payload,
+        )
+        for snapshot in session.scalars(
+            select(Snapshot).where(Snapshot.generation_id == generation_id).order_by(Snapshot.id)
+        )
+    ]
 
 
 @router.post(
@@ -75,107 +97,67 @@ def get_customer(id: RegistryId, session: RegistrySession) -> Customer:
     return require_customer(session, id)
 
 
-@router.post(
-    "/customers/{customer_id}/installations",
-    operation_id="registerInstallation",
-    status_code=201,
-    response_model=InstallationResponse,
-    responses=not_found | duplicate,
-)
-def register_installation(
-    customer_id: RegistryId, body: InstallationCreate, session: RegistrySession
-) -> Installation:
-    require_customer(session, customer_id)
-    installation = lifecycle.register_installation(session, customer_id, body)
-    if installation is None:
-        raise HTTPException(status_code=409, detail="Installation ID already exists")
-    return installation
-
-
 @router.get(
-    "/customers/{customer_id}/installations",
-    operation_id="listCustomerInstallations",
-    response_model=list[InstallationResponse],
+    "/customers/{customer_id}/generations",
+    operation_id="listCustomerGenerations",
+    response_model=list[GenerationResponse],
     responses=not_found,
 )
-def list_customer_installations(
+def list_customer_generations(
     customer_id: RegistryId, session: RegistrySession
-) -> list[Installation]:
+) -> list[Generation]:
     require_customer(session, customer_id)
-    return lifecycle.list_customer_installations(session, customer_id)
+    return lifecycle.list_customer_generations(session, customer_id)
 
 
 @router.get(
-    "/installations",
-    operation_id="listInstallations",
-    response_model=list[InstallationListItem],
-)
-def list_installations(
-    request: Request,
-    session: RegistrySession,
-    customer_id: RegistryId | None = None,
-    status: InstallationStatus | None = None,
-) -> list[InstallationListItem]:
-    return [
-        InstallationListItem(
-            id=installation.id,
-            customer_id=installation.customer_id,
-            status=installation.status,
-            expected_management_account_id=installation.expected_management_account_id,
-            expected_home_region=installation.expected_home_region,
-            **freshness.model_dump(),
-        )
-        for installation, freshness in installation_views(
-            session,
-            request.app.state.stale_after,
-            customer_id=customer_id,
-            status=status,
-        )
-    ]
-
-
-@router.get(
-    "/installations/{installation_id}",
-    operation_id="getInstallation",
-    response_model=InstallationDetail,
+    "/customers/{customer_id}/status",
+    operation_id="getCustomerStatus",
     responses=not_found,
 )
-def get_installation(
-    installation_id: RegistryId,
+def get_customer_status(
+    customer_id: RegistryId,
     request: Request,
     session: RegistrySession,
-) -> InstallationDetail:
-    views = installation_views(
-        session, request.app.state.stale_after, installation_id=installation_id
+) -> GenerationDetail:
+    require_customer(session, customer_id)
+    active = session.scalar(
+        select(Generation).where(
+            Generation.customer_id == customer_id,
+            Generation.status == GenerationStatus.ACTIVE,
+        )
     )
-    if not views:
-        raise HTTPException(status_code=404, detail="Installation not found")
-    installation, freshness = views[0]
-    return InstallationDetail(
-        **InstallationResponse.model_validate(installation).model_dump(), **freshness.model_dump()
-    )
+    if active is None:
+        raise HTTPException(status_code=404, detail="No active generation")
+    view = generation_view(session, active.id, request.app.state.stale_after)
+    assert view is not None
+    return view
 
 
 @router.get(
-    "/installations/{installation_id}/changes",
-    operation_id="listInstallationChanges",
+    "/customers/{customer_id}/generations/{generation_id}",
+    operation_id="getGeneration",
+    response_model=GenerationDetail,
     responses=not_found,
 )
-def list_installation_changes(
-    installation_id: RegistryId,
+def get_generation(
+    customer_id: RegistryId,
+    generation_id: RegistryId,
+    request: Request,
     session: RegistrySession,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
-) -> ChangesPage:
-    require_installation(lifecycle.find_installation(session, installation_id))
-    return read_changes_page(session, installation_id=installation_id, limit=limit, offset=offset)
+) -> GenerationDetail:
+    require_customer(session, customer_id)
+    view = generation_view(session, generation_id, request.app.state.stale_after)
+    if view is None or view.customer_id != customer_id:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    return view
 
 
 @router.get("/changes", operation_id="listChanges")
 def list_changes(
     session: RegistrySession,
     customer_id: RegistryId | None = None,
-    installation_id: RegistryId | None = None,
+    generation_id: RegistryId | None = None,
     severity: ChangeSeverity | None = None,
     since: AwareDatetime | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -183,7 +165,7 @@ def list_changes(
 ) -> ChangesPage:
     return read_changes_page(
         session,
-        installation_id=installation_id,
+        generation_id=generation_id,
         customer_id=customer_id,
         severity=severity,
         since=since,
@@ -193,34 +175,73 @@ def list_changes(
 
 
 @router.post(
-    "/installations/{installation_id}/snapshots",
-    operation_id="publishSnapshot",
+    "/customers/{customer_id}/snapshots",
+    operation_id="publishCustomerSnapshot",
     status_code=201,
     response_model=SnapshotAccepted,
     responses=not_found | {409: {"model": RegistryError}, 422: {"model": RegistryError}},
 )
-def publish_snapshot(
-    installation_id: RegistryId,
+def publish_customer_snapshot(
+    customer_id: RegistryId,
     body: SnapshotIntake,
-    request: Request,
     session: RegistrySession,
 ) -> SnapshotAccepted:
     try:
-        snapshot = accept_snapshot(session, installation_id, body)
+        snapshot = accept_snapshot(session, customer_id, body)
     except SnapshotConflictError as exc:
-        token = request.app.state.admin_token.decode("utf-8")
-        raise HTTPException(status_code=409, detail=str(exc).replace(token, "[redacted]")) from None
-
+        raise HTTPException(status_code=409, detail=f"{exc.code}: {exc.detail}") from None
     if snapshot is None:
-        raise HTTPException(status_code=404, detail="Installation not found")
+        raise HTTPException(status_code=404, detail="Customer not found")
     return SnapshotAccepted(received_at=snapshot.received_at)
 
 
 @router.post(
-    "/installations/{installation_id}/close",
-    operation_id="closeInstallation",
-    response_model=InstallationResponse,
+    "/customers/{customer_id}/generations/{generation_id}/close",
+    operation_id="closeGeneration",
+    response_model=GenerationResponse,
+    responses=not_found | duplicate,
+)
+def close_generation(
+    customer_id: RegistryId,
+    generation_id: RegistryId,
+    body: GenerationClose,
+    session: RegistrySession,
+) -> Generation:
+    require_customer(session, customer_id)
+    try:
+        generation = lifecycle.close_generation(
+            session,
+            customer_id,
+            generation_id,
+            reason=body.reason,
+            confirmed_terminal_uninstall=body.confirmed_terminal_uninstall,
+            installer_stack_id=body.installer_stack_id,
+        )
+    except lifecycle.LifecycleConflictError as exc:
+        raise HTTPException(status_code=409, detail=f"{exc.code}: {exc.detail}") from None
+    if generation is None:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    return generation
+
+
+@router.get(
+    "/customers/{customer_id}/generations/{generation_id}/changes",
+    operation_id="listGenerationChanges",
     responses=not_found,
 )
-def close_installation(installation_id: RegistryId, session: RegistrySession) -> Installation:
-    return require_installation(lifecycle.close_installation(session, installation_id))
+def list_generation_changes(
+    customer_id: RegistryId,
+    generation_id: RegistryId,
+    session: RegistrySession,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ChangesPage:
+    generation = session.get(Generation, generation_id)
+    if generation is None or generation.customer_id != customer_id:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    return read_changes_page(
+        session,
+        generation_id=generation_id,
+        limit=limit,
+        offset=offset,
+    )

@@ -51,7 +51,8 @@ if (web_dist / "assets").is_dir():
 
 @app.exception_handler(RequestValidationError)
 async def handle_request_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
-    if getattr(request.scope.get("route"), "operation_id", None) != "publishSnapshot":
+    operation_id = getattr(request.scope.get("route"), "operation_id", None)
+    if operation_id != "publishCustomerSnapshot":
         return await request_validation_exception_handler(request, exc)
 
     errors = []

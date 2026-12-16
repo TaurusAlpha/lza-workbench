@@ -1,4 +1,4 @@
-"""Derive and page observed installation changes from accepted snapshot history."""
+"""Derive and page generation-scoped observed changes from snapshot history."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ class ChangeContext(BaseModel):
 
 
 class ObservedChange(BaseModel):
-    installation_id: str
+    generation_id: str
     customer_id: str
     field: ChangeField
     category: ChangeCategory
@@ -80,6 +80,7 @@ class AcceptedSnapshot:
     snapshot_id: int
     received_at: datetime
     payload: SnapshotIntake
+    generation_id: str
 
 
 @dataclass(frozen=True)
@@ -87,17 +88,26 @@ class _Value:
     value: str
     snapshot_id: int
     execution_id: str | None = None
+    evidence_at: datetime | None = None
 
 
 @dataclass
 class _ResourceBaseline:
     presence: _Value | None = None
+    evidence_at: datetime | None = None
     values: dict[str, _Value] = field(default_factory=dict)
 
     def compare(self, field_name: str, current: _Value | None) -> _Value | None:
         if current is None:
             return None
         previous = self.values.get(field_name)
+        if (
+            previous is not None
+            and current.evidence_at is not None
+            and previous.evidence_at is not None
+            and current.evidence_at <= previous.evidence_at
+        ):
+            return None
         self.values[field_name] = current
         if previous is not None and previous.value != current.value:
             return previous
@@ -110,7 +120,14 @@ class _ResourceSnapshot:
     observation: ResourceObservation
 
     def value(self, value: str, execution_id: str | None = None) -> _Value:
-        return _Value(value, self.snapshot.snapshot_id, execution_id)
+        evidence = self.observation.observed_at or self.observation.last_attempt_at
+        if evidence is not None:
+            evidence = (
+                evidence.replace(tzinfo=UTC)
+                if evidence.tzinfo is None
+                else evidence.astimezone(UTC)
+            )
+        return _Value(value, self.snapshot.snapshot_id, execution_id, evidence)
 
     def change(
         self,
@@ -130,7 +147,7 @@ class _ResourceSnapshot:
                 else observed_at.astimezone(UTC)
             )
         return ObservedChange(
-            installation_id=self.snapshot.payload.installation_id,
+            generation_id=self.snapshot.generation_id,
             customer_id=self.snapshot.payload.customer_id,
             field=field_name,
             category=category,
@@ -153,6 +170,13 @@ class _ResourceSnapshot:
 
         current = self.value(outcome.value.lower())
         previous = baseline.presence
+        if (
+            baseline.evidence_at is not None
+            and current.evidence_at is not None
+            and current.evidence_at <= baseline.evidence_at
+        ):
+            return False
+        baseline.evidence_at = current.evidence_at
         baseline.presence = current
         absent = outcome == ObservationOutcome.ABSENT
         if previous is not None and previous.value != current.value:
@@ -269,7 +293,7 @@ def _pipeline_changes(
 
 
 def derive_changes(snapshots: Iterable[AcceptedSnapshot]) -> list[ObservedChange]:
-    """Compare one installation's accepted snapshots in ascending snapshot ID order."""
+    """Compare one generation's accepted snapshots in ascending snapshot ID order."""
     baselines = {
         name: _ResourceBaseline()
         for name in ("installer_stack", "configuration_repository", *_PIPELINE_FIELDS)
@@ -300,23 +324,27 @@ def derive_changes(snapshots: Iterable[AcceptedSnapshot]) -> list[ObservedChange
 
 
 def load_snapshots(
-    session: Session, *, installation_id: str | None = None, customer_id: str | None = None
+    session: Session,
+    *,
+    customer_id: str | None = None,
+    generation_id: str | None = None,
 ) -> Iterator[AcceptedSnapshot]:
-    """Return complete histories grouped by installation and ordered by snapshot ID."""
+    """Return v2 histories grouped by generation and ordered by snapshot ID."""
     from sqlalchemy import select
 
-    from lza_registry.models import Installation, Snapshot
+    from lza_registry.models import Generation, Snapshot
 
-    query = select(Snapshot).order_by(Snapshot.installation_id, Snapshot.id)
-    if installation_id is not None:
-        query = query.where(Snapshot.installation_id == installation_id)
+    query = select(Snapshot).order_by(Snapshot.generation_id, Snapshot.id)
     if customer_id is not None:
-        query = query.join(Installation).where(Installation.customer_id == customer_id)
+        query = query.join(Generation).where(Generation.customer_id == customer_id)
+    if generation_id is not None:
+        query = query.where(Snapshot.generation_id == generation_id)
     for snapshot in session.scalars(query):
         yield AcceptedSnapshot(
             snapshot_id=snapshot.id,
             received_at=snapshot.received_at,
             payload=SnapshotIntake.model_validate(snapshot.payload),
+            generation_id=snapshot.generation_id,
         )
 
 
@@ -325,15 +353,22 @@ def read_changes_page(
     *,
     limit: int,
     offset: int,
-    installation_id: str | None = None,
+    generation_id: str | None = None,
     customer_id: str | None = None,
     severity: ChangeSeverity | None = None,
     since: datetime | None = None,
 ) -> ChangesPage:
-    snapshots = load_snapshots(session, installation_id=installation_id, customer_id=customer_id)
+    snapshots = load_snapshots(
+        session,
+        customer_id=customer_id,
+        generation_id=generation_id,
+    )
     changes = [
         change
-        for _, history in groupby(snapshots, key=lambda snapshot: snapshot.payload.installation_id)
+        for _, history in groupby(
+            snapshots,
+            key=lambda snapshot: snapshot.generation_id,
+        )
         for change in derive_changes(history)
         if (severity is None or change.severity == severity)
         and (since is None or change.received_at >= since)

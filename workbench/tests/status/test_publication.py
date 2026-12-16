@@ -29,7 +29,8 @@ _CLOUDFORMATION_STACK_ID = (
     "arn:aws:cloudformation:eu-west-1:123456789012:stack/AWSAccelerator-InstallerStack/stack-id"
 )
 _OBSERVED_AT = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
-_LAST_ATTEMPT_AT = _OBSERVED_AT + timedelta(hours=1)
+_COLLECTION_STARTED_AT = _OBSERVED_AT - timedelta(minutes=1)
+_LAST_ATTEMPT_AT = _OBSERVED_AT + timedelta(minutes=1)
 
 
 def _project_example(repository_value: str) -> PublicationSnapshot:
@@ -92,7 +93,7 @@ def _project_example(repository_value: str) -> PublicationSnapshot:
     )
     return project_publication_snapshot(
         customer_id="customer-a",
-        installation_id="installation-a1",
+        collection_started_at=_COLLECTION_STARTED_AT,
         target=config.environment_target,
         status=status,
     )
@@ -115,9 +116,9 @@ def test_publication_snapshot_projects_only_allowed_fields(
     snapshot = _project_example(repository_value)
 
     assert snapshot.model_dump() == {
-        "schema_version": 1,
+        "schema_version": 2,
         "customer_id": "customer-a",
-        "installation_id": "installation-a1",
+        "collection_started_at": _COLLECTION_STARTED_AT,
         "management_account_id": "123456789012",
         "home_region": "eu-west-1",
         "configured_lza_version": "v1.16.0",
@@ -176,11 +177,23 @@ def test_publication_snapshot_rejects_extra_fields_and_unsupported_versions() ->
     with pytest.raises(ValidationError, match="installer_stack.observation.error"):
         PublicationSnapshot.model_validate(payload)
 
-    for unsupported_version in (2, True, "1", 1.0):
+    for unsupported_version in (1, True, "2", 2.0):
         with pytest.raises(ValidationError, match="schema_version"):
             PublicationSnapshot.model_validate(
                 {**snapshot.model_dump(), "schema_version": unsupported_version}
             )
+
+
+def test_observation_timestamp_requirements_match_registry_contract() -> None:
+    payload = _project_example("https://git.example.test/org/config.git").model_dump(mode="json")
+    payload["installer_stack"]["observation"]["observed_at"] = None
+    with pytest.raises(ValidationError, match="require observed_at"):
+        PublicationSnapshot.model_validate(payload)
+
+    payload = _project_example("https://git.example.test/org/config.git").model_dump(mode="json")
+    payload["configuration_pipeline"]["observation"]["last_attempt_at"] = None
+    with pytest.raises(ValidationError, match="require last_attempt_at"):
+        PublicationSnapshot.model_validate(payload)
 
 
 @pytest.mark.parametrize(

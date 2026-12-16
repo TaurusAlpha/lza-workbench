@@ -87,14 +87,13 @@ class CliConfig(WorkspaceModel):
 
 
 _RegistryIdentifier = Annotated[
-    str, Field(pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*|-[a-z0-9-]{0,62})$")
+    str, Field(min_length=1, max_length=63, pattern=r"^[a-z0-9-]+$")
 ]
 
 
 class RegistryLink(WorkspaceModel):
     url: AnyHttpUrl
     customer_id: _RegistryIdentifier
-    installation_id: _RegistryIdentifier
 
     @field_validator("url")
     @classmethod

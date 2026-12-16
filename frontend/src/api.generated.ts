@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/v1/customers/{customer_id}/generations/{generation_id}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Generation Snapshots */
+        get: operations["listGenerationSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/customers": {
         parameters: {
             query?: never;
@@ -39,33 +56,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/customers/{customer_id}/installations": {
+    "/api/v1/customers/{customer_id}/generations": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Customer Installations */
-        get: operations["listCustomerInstallations"];
-        put?: never;
-        /** Register Installation */
-        post: operations["registerInstallation"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/installations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Installations */
-        get: operations["listInstallations"];
+        /** List Customer Generations */
+        get: operations["listCustomerGenerations"];
         put?: never;
         post?: never;
         delete?: never;
@@ -74,15 +73,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/installations/{installation_id}": {
+    "/api/v1/customers/{customer_id}/status": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Installation */
-        get: operations["getInstallation"];
+        /** Get Customer Status */
+        get: operations["getCustomerStatus"];
         put?: never;
         post?: never;
         delete?: never;
@@ -91,15 +90,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/installations/{installation_id}/changes": {
+    "/api/v1/customers/{customer_id}/generations/{generation_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Installation Changes */
-        get: operations["listInstallationChanges"];
+        /** Get Generation */
+        get: operations["getGeneration"];
         put?: never;
         post?: never;
         delete?: never;
@@ -125,7 +124,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/installations/{installation_id}/snapshots": {
+    "/api/v1/customers/{customer_id}/snapshots": {
         parameters: {
             query?: never;
             header?: never;
@@ -134,15 +133,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish Snapshot */
-        post: operations["publishSnapshot"];
+        /** Publish Customer Snapshot */
+        post: operations["publishCustomerSnapshot"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/installations/{installation_id}/close": {
+    "/api/v1/customers/{customer_id}/generations/{generation_id}/close": {
         parameters: {
             query?: never;
             header?: never;
@@ -151,8 +150,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Close Installation */
-        post: operations["closeInstallation"];
+        /** Close Generation */
+        post: operations["closeGeneration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customers/{customer_id}/generations/{generation_id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Generation Changes */
+        get: operations["listGenerationChanges"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -208,17 +224,78 @@ export interface components {
         CustomerCreate: {
             id: components["schemas"]["RegistryId"];
             display_name: components["schemas"]["RequiredText"];
+            expected_management_account_id: components["schemas"]["ManagementAccountId"];
+            expected_home_region: components["schemas"]["RequiredText"];
+            expected_installer_stack_name: components["schemas"]["RequiredText"];
         };
         /** CustomerResponse */
         CustomerResponse: {
             id: components["schemas"]["RegistryId"];
             display_name: components["schemas"]["RequiredText"];
+            expected_management_account_id: components["schemas"]["ManagementAccountId"];
+            expected_home_region: components["schemas"]["RequiredText"];
+            expected_installer_stack_name: components["schemas"]["RequiredText"];
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
         };
+        /** GenerationClose */
+        GenerationClose: {
+            reason: components["schemas"]["RequiredText"];
+            /**
+             * Confirmed Terminal Uninstall
+             * @default false
+             */
+            confirmed_terminal_uninstall: boolean;
+            /** Installer Stack Id */
+            installer_stack_id?: string | null;
+        };
+        /** GenerationDetail */
+        GenerationDetail: {
+            /** Id */
+            id: string;
+            /** Customer Id */
+            customer_id: string;
+            /** Status */
+            status: string;
+            /** Installer Stack Id */
+            installer_stack_id: string | null;
+            /** Opened By Collection Started At */
+            opened_by_collection_started_at: string | null;
+            /** Closed At */
+            closed_at: string | null;
+            /** Last Received At */
+            last_received_at: string | null;
+            /** Stale */
+            stale: boolean;
+            current_view: components["schemas"]["SnapshotCurrentView"];
+        };
+        /** GenerationResponse */
+        GenerationResponse: {
+            id: components["schemas"]["RegistryId"];
+            customer_id: components["schemas"]["RegistryId"];
+            /** Installer Stack Id */
+            installer_stack_id: string | null;
+            status: components["schemas"]["GenerationStatus"];
+            /** Opened By Collection Started At */
+            opened_by_collection_started_at: string | null;
+            /** Closed At */
+            closed_at: string | null;
+            /** Closed Reason */
+            closed_reason: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * GenerationStatus
+         * @enum {string}
+         */
+        GenerationStatus: "ACTIVE" | "CLOSED";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -234,80 +311,6 @@ export interface components {
             status: "ok";
         };
         Identifier: string;
-        /** InstallationCreate */
-        InstallationCreate: {
-            id: components["schemas"]["RegistryId"];
-            expected_management_account_id: components["schemas"]["ManagementAccountId"];
-            expected_home_region: components["schemas"]["RequiredText"];
-            expected_installer_stack_name: components["schemas"]["RequiredText"];
-        };
-        /** InstallationDetail */
-        InstallationDetail: {
-            /** Customer Name */
-            customer_name: string;
-            /** Last Received At */
-            last_received_at: string | null;
-            /** Seconds Since Last Snapshot */
-            seconds_since_last_snapshot: number | null;
-            /** Stale */
-            stale: boolean;
-            current_view: components["schemas"]["SnapshotCurrentView"];
-            id: components["schemas"]["RegistryId"];
-            expected_management_account_id: components["schemas"]["ManagementAccountId"];
-            expected_home_region: components["schemas"]["RequiredText"];
-            expected_installer_stack_name: components["schemas"]["RequiredText"];
-            customer_id: components["schemas"]["RegistryId"];
-            /** Installer Stack Id */
-            installer_stack_id: string | null;
-            status: components["schemas"]["InstallationStatus"];
-            /** Closed At */
-            closed_at: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
-        /** InstallationListItem */
-        InstallationListItem: {
-            /** Customer Name */
-            customer_name: string;
-            /** Last Received At */
-            last_received_at: string | null;
-            /** Seconds Since Last Snapshot */
-            seconds_since_last_snapshot: number | null;
-            /** Stale */
-            stale: boolean;
-            current_view: components["schemas"]["SnapshotCurrentView"];
-            id: components["schemas"]["RegistryId"];
-            customer_id: components["schemas"]["RegistryId"];
-            status: components["schemas"]["InstallationStatus"];
-            expected_management_account_id: components["schemas"]["ManagementAccountId"];
-            expected_home_region: components["schemas"]["RequiredText"];
-        };
-        /** InstallationResponse */
-        InstallationResponse: {
-            id: components["schemas"]["RegistryId"];
-            expected_management_account_id: components["schemas"]["ManagementAccountId"];
-            expected_home_region: components["schemas"]["RequiredText"];
-            expected_installer_stack_name: components["schemas"]["RequiredText"];
-            customer_id: components["schemas"]["RegistryId"];
-            /** Installer Stack Id */
-            installer_stack_id: string | null;
-            status: components["schemas"]["InstallationStatus"];
-            /** Closed At */
-            closed_at: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
-        /**
-         * InstallationStatus
-         * @enum {string}
-         */
-        InstallationStatus: "ACTIVE" | "CLOSED";
         LzaVersion: string;
         ManagementAccountId: string;
         /**
@@ -317,8 +320,8 @@ export interface components {
         ObservationOutcome: "OBSERVED" | "ABSENT" | "ACCESS_DENIED" | "AUTH_UNAVAILABLE" | "COLLECTION_FAILED" | "NOT_COLLECTED";
         /** ObservedChange */
         ObservedChange: {
-            /** Installation Id */
-            installation_id: string;
+            /** Generation Id */
+            generation_id: string;
             /** Customer Id */
             customer_id: string;
             field: components["schemas"]["ChangeField"];
@@ -350,6 +353,7 @@ export interface components {
         /** ObservedValue[PublishedConfigurationRepository] */
         ObservedValue_PublishedConfigurationRepository_: {
             value: components["schemas"]["PublishedConfigurationRepository"] | null;
+            last_observed_value: components["schemas"]["PublishedConfigurationRepository"] | null;
             latest_outcome: components["schemas"]["ObservationOutcome"] | null;
             /** Observed At */
             observed_at: string | null;
@@ -361,6 +365,7 @@ export interface components {
         /** ObservedValue[PublishedInstallerStack] */
         ObservedValue_PublishedInstallerStack_: {
             value: components["schemas"]["PublishedInstallerStack"] | null;
+            last_observed_value: components["schemas"]["PublishedInstallerStack"] | null;
             latest_outcome: components["schemas"]["ObservationOutcome"] | null;
             /** Observed At */
             observed_at: string | null;
@@ -372,6 +377,7 @@ export interface components {
         /** ObservedValue[PublishedPipeline] */
         ObservedValue_PublishedPipeline_: {
             value: components["schemas"]["PublishedPipeline"] | null;
+            last_observed_value: components["schemas"]["PublishedPipeline"] | null;
             latest_outcome: components["schemas"]["ObservationOutcome"] | null;
             /** Observed At */
             observed_at: string | null;
@@ -384,6 +390,8 @@ export interface components {
         ObservedValue_str_: {
             /** Value */
             value: string | null;
+            /** Last Observed Value */
+            last_observed_value: string | null;
             latest_outcome: components["schemas"]["ObservationOutcome"] | null;
             /** Observed At */
             observed_at: string | null;
@@ -452,16 +460,34 @@ export interface components {
             configured_lza_version: components["schemas"]["ObservedValue_str_"];
             deployed_lza_version: components["schemas"]["ObservedValue_str_"];
         };
+        /** SnapshotHistoryResponse */
+        SnapshotHistoryResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Received At
+             * Format: date-time
+             */
+            received_at: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+        };
         /** SnapshotIntake */
         SnapshotIntake: {
             /**
              * Schema Version
              * @constant
              */
-            schema_version: 1;
+            schema_version: 2;
             customer_id: components["schemas"]["PublicationId"];
-            installation_id: components["schemas"]["PublicationId"];
-            management_account_id: components["schemas"]["ManagementAccountId"] | null;
+            /**
+             * Collection Started At
+             * Format: date-time
+             */
+            collection_started_at: string;
+            management_account_id: components["schemas"]["ManagementAccountId"];
             /** Home Region */
             home_region: string;
             configured_lza_version: components["schemas"]["LzaVersion"];
@@ -494,6 +520,56 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listGenerationSnapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                generation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotHistoryResponse"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listCustomers: {
         parameters: {
             query?: never;
@@ -623,7 +699,7 @@ export interface operations {
             };
         };
     };
-    listCustomerInstallations: {
+    listCustomerGenerations: {
         parameters: {
             query?: never;
             header?: never;
@@ -640,7 +716,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InstallationResponse"][];
+                    "application/json": components["schemas"]["GenerationResponse"][];
                 };
             };
             /** @description Unauthorized */
@@ -672,7 +748,7 @@ export interface operations {
             };
         };
     };
-    registerInstallation: {
+    getCustomerStatus: {
         parameters: {
             query?: never;
             header?: never;
@@ -681,19 +757,15 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["InstallationCreate"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InstallationResponse"];
+                    "application/json": components["schemas"]["GenerationDetail"];
                 };
             };
             /** @description Unauthorized */
@@ -714,15 +786,6 @@ export interface operations {
                     "application/json": components["schemas"]["RegistryError"];
                 };
             };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RegistryError"];
-                };
-            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -734,53 +797,13 @@ export interface operations {
             };
         };
     };
-    listInstallations: {
-        parameters: {
-            query?: {
-                customer_id?: components["schemas"]["RegistryId"] | null;
-                status?: components["schemas"]["InstallationStatus"] | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InstallationListItem"][];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RegistryError"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getInstallation: {
+    getGeneration: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                installation_id: string;
+                customer_id: string;
+                generation_id: string;
             };
             cookie?: never;
         };
@@ -792,59 +815,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InstallationDetail"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RegistryError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RegistryError"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    listInstallationChanges: {
-        parameters: {
-            query?: {
-                limit?: number;
-                offset?: number;
-            };
-            header?: never;
-            path: {
-                installation_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChangesPage"];
+                    "application/json": components["schemas"]["GenerationDetail"];
                 };
             };
             /** @description Unauthorized */
@@ -880,7 +851,7 @@ export interface operations {
         parameters: {
             query?: {
                 customer_id?: components["schemas"]["RegistryId"] | null;
-                installation_id?: components["schemas"]["RegistryId"] | null;
+                generation_id?: components["schemas"]["RegistryId"] | null;
                 severity?: components["schemas"]["ChangeSeverity"] | null;
                 since?: string | null;
                 limit?: number;
@@ -921,12 +892,12 @@ export interface operations {
             };
         };
     };
-    publishSnapshot: {
+    publishCustomerSnapshot: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                installation_id: string;
+                customer_id: string;
             };
             cookie?: never;
         };
@@ -983,12 +954,79 @@ export interface operations {
             };
         };
     };
-    closeInstallation: {
+    closeGeneration: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                installation_id: string;
+                customer_id: string;
+                generation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerationClose"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenerationResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listGenerationChanges: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                customer_id: string;
+                generation_id: string;
             };
             cookie?: never;
         };
@@ -1000,7 +1038,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InstallationResponse"];
+                    "application/json": components["schemas"]["ChangesPage"];
                 };
             };
             /** @description Unauthorized */

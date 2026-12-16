@@ -1,13 +1,14 @@
 import { MantineProvider } from '@mantine/core';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vitest';
-import { Observation, Versions } from './InstallationTable';
+import { Observation, Versions } from './CustomerTable';
 import type { components } from './api.generated';
 
 type VersionObservation = components['schemas']['SnapshotCurrentView']['configured_lza_version'];
 
 const fresh: VersionObservation = {
   value: 'v1.16.0',
+  last_observed_value: 'v1.16.0',
   observed_at: '2026-12-12T09:58:56Z',
   age_seconds: 30,
   latest_outcome: 'OBSERVED',

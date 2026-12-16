@@ -1,15 +1,18 @@
 # LZA Registry
 
-The registry is a standalone FastAPI service for registering LZA customers and installations.
-Open [http://127.0.0.1:8081](http://127.0.0.1:8081) for the customer installation list.
+The registry is a standalone FastAPI service for registering customers and retaining internal
+installation generations and snapshots. Open [http://127.0.0.1:8081](http://127.0.0.1:8081) for
+the registry UI.
 Paste `REGISTRY_ADMIN_TOKEN` to sign in. Reloading the page clears the token.
 Interactive API documentation is available at [http://127.0.0.1:8081/docs](http://127.0.0.1:8081/docs).
 
 ## How this relates to the lza tool
 
 The `lza` tool runs AWS operations on the engineer's machine and sends observations to the
-registry through `lza registry publish`. The registry stores and displays those snapshots by
-customer and installation. See the [component map](../docs/FILE-ARCHITECTURE.md).
+registry through `lza registry publish`. Registry Contract v2 is customer-centric and tracks
+reinstallations as internal generations. The Workbench publisher and frontend use the same
+customer-centric contract.
+See the [component map](../docs/FILE-ARCHITECTURE.md).
 
 ## Start locally
 
@@ -69,72 +72,60 @@ Compose builds the Vite bundle into the `lza-server` image. FastAPI serves the p
 the same origin. When running FastAPI directly from `backend/`, build the bundle first to serve
 the page at `/`.
 
-## Register a customer and installation
+## Register a customer
 
-From `backend/`, load the deployment environment with `. ../deploy/.env`, then run:
+Create the customer and its first unbound active generation in one request:
 
 ```sh
 curl --fail-with-body http://127.0.0.1:8081/api/v1/customers \
-  -H "Authorization: Bearer $REGISTRY_ADMIN_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"id":"comm-it-test","display_name":"Comm-IT Test"}'
-
-curl --fail-with-body http://127.0.0.1:8081/api/v1/customers/comm-it-test/installations \
-  -H "Authorization: Bearer $REGISTRY_ADMIN_TOKEN" \
+  -H 'Authorization: Bearer <administrator-bearer-token>' \
   -H 'Content-Type: application/json' \
   -d '{
-    "id": "one",
+    "id": "comm-it-test",
+    "display_name": "Comm-IT Test",
     "expected_management_account_id": "123456789012",
     "expected_home_region": "eu-west-1",
     "expected_installer_stack_name": "AWSAccelerator-InstallerStack"
   }'
 ```
 
-Use the registered IDs in `lza-workspace.yaml`:
+Read the internal generation IDs and customer status with:
 
-```yaml
-registry:
-  url: http://127.0.0.1:8081
-  customer_id: comm-it-test
-  installation_id: one
+```sh
+curl --fail-with-body http://127.0.0.1:8081/api/v1/customers/comm-it-test/generations \
+  -H 'Authorization: Bearer <administrator-bearer-token>'
+
+curl --fail-with-body http://127.0.0.1:8081/api/v1/customers/comm-it-test/status \
+  -H 'Authorization: Bearer <administrator-bearer-token>'
 ```
 
-Closing an installation preserves its record and original closing time. Register a new ID for
-a fresh installation. The per-customer installation list includes both active and closed records.
+Close a specific generation with `POST /api/v1/customers/{customer_id}/generations/{generation_id}/close`
+and a required reason. A later eligible live snapshot opens a successor generation as needed.
 
 ## Publish and read snapshots
 
-After registering with the curl commands above, set the workspace's `aws.account_id`,
-`aws.region`, and installer stack name to the registered values. From that workspace,
-pass the registry token to the Workbench agent and publish:
+The backend accepts only v2 at `POST /api/v1/customers/{customer_id}/snapshots`.
 
-```sh
-LZA_REGISTRY_TOKEN="$REGISTRY_ADMIN_TOKEN" lza registry publish
-curl --fail-with-body http://127.0.0.1:8081/api/v1/installations/one \
-  -H "Authorization: Bearer $REGISTRY_ADMIN_TOKEN"
-```
+The payload uses `schema_version: 2`, `customer_id`, and `collection_started_at`; it does not
+contain a generation ID. Every accepted publication adds an append-only snapshot. Live stack
+evidence binds the current generation, and a new stack opens a successor after the closure
+boundary. See the [snapshot contract](../docs/registry-contract.md) for validation and ordering.
 
-Every accepted publication adds a snapshot. The registry binds the installer stack ID when
-it is first observed. Register a new installation under the same customer after a reinstall.
-
-`GET /api/v1/installations` supports `customer_id` and `status` filters. Both the list and detail
-return the latest collection outcome for each resource and retain its last observed value and
-age when a newer collection fails. Both LZA versions use the installer stack's observation.
-An installation is stale before its first publication or when the last receipt reaches
+Generation details expose per-resource latest outcome, retained values, observation age, and
+staleness. A generation is stale before its first publication or when the last receipt reaches
 `REGISTRY_SNAPSHOT_STALE_HOURS` (24 by default).
 
 ## Observed changes
 
-Use `GET /api/v1/installations/{installation_id}/changes` (`listInstallationChanges` in OpenAPI)
-for one installation or `GET /api/v1/changes` (`listChanges`) for the registry-wide feed.
-Both accept `limit` and `offset`.
-The registry-wide feed also accepts `customer_id`, `installation_id`, `severity`, and
-`since` (a timezone-aware timestamp compared with the snapshot receipt time).
+Use `GET /api/v1/customers/{customer_id}/generations/{generation_id}/changes` for one generation
+or `GET /api/v1/changes` for the registry-wide feed. Both accept `limit` and `offset`. The
+registry-wide feed also accepts `customer_id`, `generation_id`, `severity`, and `since` (a
+timezone-aware timestamp compared with snapshot receipt time).
 
 ```sh
 curl --fail-with-body \
   -H 'Authorization: Bearer <administrator-bearer-token>' \
-  '<registry-url>/api/v1/installations/<installation-id>/changes?limit=20'
+  '<registry-url>/api/v1/customers/<customer-id>/generations/<generation-id>/changes?limit=20'
 ```
 
 Changes are detected only when a snapshot is published, so detection is as fresh as the last
@@ -142,8 +133,8 @@ Changes are detected only when a snapshot is published, so detection is as fresh
 
 **Demo data for Observed Changes.** With the local registry running and `REGISTRY_ADMIN_TOKEN`
 exported, run `uv --directory backend run python scripts/demo_changes.py` from the repository root.
-Pass `--close` to close the demo installation. The history is append-only, so closed demo
-installations remain listed as `CLOSED`. Filter **Installation lifecycle** to `ACTIVE` to hide them.
+It creates a random customer ID by default. Supply `--customer-id <id>` to choose one, and use
+`--close --customer-id <id>` to close that customer's active generation.
 
 ## Run checks
 

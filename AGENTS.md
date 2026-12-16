@@ -11,6 +11,9 @@
 ## Rules
 
 - Implement only the requested task.
+- Do not introduce backward compatibility with earlier application versions, database schemas,
+  snapshot formats, workspace metadata, or API contracts unless the project owner explicitly
+  requests it. Do not reset or modify an existing database unless explicitly requested.
 - Do not expand scope, refactor unrelated code, or add speculative functionality.
 - Prefer Python over shell when practical.
 - Customer projects live outside this repository.
@@ -101,7 +104,7 @@ Optimize for code that is easy for a human to read, change, and debug.
 | Folder | What it is | Runs where |
 |---|---|---|
 | `workbench/` | The `lza` tool: CLI, the current local Web GUI (`interfaces/web`, to be replaced by `frontend/`), and the outbound snapshot channel (`interfaces/agent`). Talks to AWS with the engineer's profile. | Engineer's machine, not in Docker |
-| `backend/` | FastAPI + PostgreSQL. Keeps the installation registry: customers, installations, snapshots. No AWS access. | Docker (`server` container) |
+| `backend/` | FastAPI + PostgreSQL. Keeps the customer-centric registry: customers, generations, snapshots. No AWS access. | Docker (`server` container) |
 | `frontend/` | React + TypeScript page for the backend. Calls the backend's HTTP API at runtime; its TypeScript types are generated from the backend's OpenAPI. | Built into the `server` image |
 | `deploy/` | Dockerfile and docker-compose for the `server` and PostgreSQL containers. | — |
 

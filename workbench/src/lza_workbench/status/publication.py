@@ -8,7 +8,15 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Literal
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 if TYPE_CHECKING:
     from lza_workbench.status.summary import (
@@ -23,6 +31,7 @@ if TYPE_CHECKING:
 RepositoryType = Literal["s3", "codecommit", "codeconnection", "git"]
 
 _Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+_CustomerId = Annotated[str, Field(min_length=1, max_length=63, pattern=r"^[a-z0-9-]+$")]
 _Version = Annotated[str, Field(pattern=r"^(?:release/)?[A-Za-z0-9][A-Za-z0-9_.+-]*$")]
 _AccountId = Annotated[str, Field(pattern=r"^[0-9]{12}$")]
 _StackId = Annotated[
@@ -113,8 +122,17 @@ class _PublicationModel(BaseModel):
 
 class ResourceObservation(_PublicationModel):
     outcome: PublicationOutcome
-    observed_at: datetime | None
-    last_attempt_at: datetime | None
+    observed_at: AwareDatetime | None
+    last_attempt_at: AwareDatetime | None
+
+    @model_validator(mode="after")
+    def require_outcome_timestamp(self) -> ResourceObservation:
+        if self.outcome in (PublicationOutcome.OBSERVED, PublicationOutcome.ABSENT):
+            if self.observed_at is None:
+                raise ValueError(f"{self.outcome.value} observations require observed_at")
+        elif self.outcome != PublicationOutcome.NOT_COLLECTED and self.last_attempt_at is None:
+            raise ValueError(f"{self.outcome.value} observations require last_attempt_at")
+        return self
 
 
 class PublishedInstallerStack(_PublicationModel):
@@ -144,10 +162,10 @@ class PublishedConfigurationRepository(_PublicationModel):
 
 
 class PublicationSnapshot(_PublicationModel):
-    schema_version: Literal[1]
-    customer_id: _Identifier
-    installation_id: _Identifier
-    management_account_id: _AccountId | None
+    schema_version: Literal[2]
+    customer_id: _CustomerId
+    collection_started_at: AwareDatetime
+    management_account_id: _AccountId
     home_region: Annotated[str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)+$")]
     configured_lza_version: _Version
     deployed_lza_version: _Version | None
@@ -159,8 +177,8 @@ class PublicationSnapshot(_PublicationModel):
     @field_validator("schema_version", mode="before")
     @classmethod
     def _require_integer_version(cls, value: object) -> int:
-        if type(value) is not int:
-            raise ValueError("Schema version must be an integer.")
+        if type(value) is not int or value != 2:
+            raise ValueError("Unsupported schema_version. Supported version: 2")
         return value
 
 
@@ -214,14 +232,14 @@ def _project_repository(
 def project_publication_snapshot(
     *,
     customer_id: str,
-    installation_id: str,
+    collection_started_at: datetime,
     target: CustomerEnvironmentTarget,
     status: RootStatusResult,
 ) -> PublicationSnapshot:
     return PublicationSnapshot(
-        schema_version=1,
+        schema_version=2,
         customer_id=customer_id,
-        installation_id=installation_id,
+        collection_started_at=collection_started_at,
         management_account_id=target.account_id,
         home_region=target.region,
         configured_lza_version=target.lza.version,
