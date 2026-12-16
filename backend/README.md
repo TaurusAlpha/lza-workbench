@@ -11,7 +11,9 @@ Interactive API documentation is available at [http://127.0.0.1:8081/docs](http:
 The `lza` tool runs AWS operations on the engineer's machine and sends observations to the
 registry through `lza registry publish`. Registry Contract v2 is customer-centric and tracks
 reinstallations as internal generations. The Workbench publisher and frontend use the same
-customer-centric contract.
+customer-centric contract. Customer detail also queues **Publish status now** for a
+[local HTTPS worker](../workbench/README.md#local-worker). The jobs table is added by
+`0002_jobs`. See the [job API](../docs/job-execution-design.md#11-the-first-slice-framework--statuspublish).
 See the [component map](../docs/FILE-ARCHITECTURE.md).
 
 ## Start locally

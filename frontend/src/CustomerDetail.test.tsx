@@ -17,10 +17,11 @@ const customer: Customer = {
   created_at: '2026-12-01T10:00:00Z',
 };
 
-function renderDetail(generations: Generation[]) {
+function renderDetail(generations: Generation[], job: Partial<components['schemas']['JobView']> | null = null) {
   const queryClient = new QueryClient();
   queryClient.setQueryDefaults(['customer-generations', customer.id], { staleTime: Infinity });
   queryClient.setQueryData(['customer-generations', customer.id], generations);
+  queryClient.setQueryData(['publication', customer.id], job);
   return renderToStaticMarkup(
     <MantineProvider>
       <QueryClientProvider client={queryClient}>
@@ -60,4 +61,15 @@ test('explains customers with no active generation while retaining closed histor
   const html = renderDetail([closed]);
   expect(html).toContain('No active generation');
   expect(html).toContain('g-closed · CLOSED');
+});
+
+test('shows publication state and safe failure details', () => {
+  const queued = renderDetail([], { status: 'queued' });
+  expect(queued).toContain('Publish status now');
+  expect(queued).toContain('queued');
+  const failed = renderDetail([], {
+    status: 'failed', error_code: 'AWS_CONTEXT_MISMATCH', error_summary: 'Check AWS authentication.',
+  });
+  expect(failed).toContain('AWS_CONTEXT_MISMATCH');
+  expect(failed).toContain('Check AWS authentication.');
 });

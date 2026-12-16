@@ -11,8 +11,8 @@ from pydantic import SecretStr, ValidationError
 from lza_workbench.errors import LzaError
 from lza_workbench.infrastructure.aws.session import resolve_aws_execution_context
 from lza_workbench.status.observer import get_root_status_workflow
-from lza_workbench.status.publication import project_publication_snapshot
-from lza_workbench.workspace.context import load_workspace_context
+from lza_workbench.status.publication import PublicationSnapshot, project_publication_snapshot
+from lza_workbench.workspace.context import WorkspaceContext, load_workspace_context
 from lza_workbench.workspace.registry_credentials import load_registry_token
 from lza_workbench.workspace.target_verification import verify_customer_aws_context
 
@@ -136,8 +136,11 @@ def _send_snapshot(url: str, snapshot_json: str, token: SecretStr) -> None:
     raise RegistryUnexpectedResponse(f"Unexpected registry response (HTTP {code}). Check registry.url and the service endpoint.")
 
 
-def publish_workspace_snapshot(*, dry_run: bool = False) -> str | None:
-    workspace = load_workspace_context(include_state=False)
+class AwsContextMismatch(LzaError):
+    pass
+
+
+def collect_snapshot(workspace: WorkspaceContext) -> PublicationSnapshot:
     link = workspace.config.registry
     if link is None:
         raise LzaError("Add registry.url and registry.customer_id to lza-workspace.yaml.")
@@ -150,11 +153,14 @@ def publish_workspace_snapshot(*, dry_run: bool = False) -> str | None:
         role_arn=aws.role_arn,
         prime_credentials=aws.prime_credentials,
     )
-    verify_customer_aws_context(target=target, aws_context=context)
+    try:
+        verify_customer_aws_context(target=target, aws_context=context)
+    except LzaError as exc:
+        raise AwsContextMismatch(str(exc)) from exc
     collection_started_at = datetime.now(UTC)
     status = get_root_status_workflow(environment_target=target, aws_context=context)
     try:
-        snapshot = project_publication_snapshot(
+        return project_publication_snapshot(
             customer_id=link.customer_id,
             collection_started_at=collection_started_at,
             target=target,
@@ -162,9 +168,19 @@ def publish_workspace_snapshot(*, dry_run: bool = False) -> str | None:
         )
     except ValidationError:
         raise LzaError("Cannot publish the status snapshot. Check workspace metadata and the reported deployment status.") from None
+
+
+def send_snapshot(workspace: WorkspaceContext, snapshot: PublicationSnapshot, token: SecretStr) -> None:
+    link = workspace.config.registry
+    assert link is not None
+    url = f"{str(link.url).rstrip('/')}/api/v1/customers/{link.customer_id}/snapshots"
+    _send_snapshot(url, snapshot.model_dump_json(), token)
+
+
+def publish_workspace_snapshot(*, dry_run: bool = False) -> str | None:
+    workspace = load_workspace_context(include_state=False)
+    snapshot = collect_snapshot(workspace)
     if dry_run:
         return snapshot.model_dump_json(indent=2)
-
-    url = f"{str(link.url).rstrip('/')}/api/v1/customers/{link.customer_id}/snapshots"
-    _send_snapshot(url, snapshot.model_dump_json(), load_registry_token(workspace.workspace_dir))
+    send_snapshot(workspace, snapshot, load_registry_token(workspace.workspace_dir))
     return None

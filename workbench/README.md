@@ -135,6 +135,8 @@ The table lists the flags most useful to remember, not every available option. R
 | `lza init <customer-name>` | Create a new workspace and Workbench metadata. | `--workspace-dir`, `--aws-profile`, `--aws-role-arn`, `--aws-region`, `--lza-version`, `--dry-run`, `--force`, `--skip-aws-check` |
 | `lza import [workspace-dir]` | Adopt an existing LZA configuration and create or repair Workbench metadata. | `--lza-config-dir`, `--customer-name`, `--aws-profile`, `--aws-region`, `--lza-version`, `--installer-stack-name`, `--dry-run`, `--force`, `--repair` |
 | `lza ui` | Start the local Web interface. | `--workspace-dir`, `--host`, `--port`, `--no-browser` |
+| `lza worker bind` | Bind the workspace customer to the local worker. | `--workspace-dir`, `--worker-label` |
+| `lza worker run` | Poll for status publication jobs. | |
 | `lza registry publish` | Publish a verified workspace status snapshot. | `--dry-run` |
 | `lza status` | Show the overall workspace and deployment status. | — |
 | `lza status installer` | Show detailed installer status. Alias: `lza installer status`. | — |
@@ -215,6 +217,44 @@ Keep the registry administrator token in `LZA_REGISTRY_TOKEN` or in the per-user
 `~/.config/lza-workbench/registry-token` outside the workspace and repository. The environment
 variable takes precedence when non-empty. Store only the token in the file and use mode `0600`.
 Workbench refuses files with group or other permissions and refuses symbolic links to token files.
+
+## Local worker
+
+Use a trusted HTTPS registry, including for local worker testing. The default loopback HTTP
+server needs a TLS endpoint for worker use. Configure the workspace link and administrator
+credential above. Authenticate to AWS separately using the workspace profile.
+
+```sh
+lza worker bind --workspace-dir /absolute/path/to/workspace --worker-label laptop
+lza worker run
+```
+
+Omit `--workspace-dir` inside the workspace. Repeat bind for other customers of the same
+registry. Bind reads the customer ID from the workspace. It creates a private, user-owned
+`~/.config/lza-workbench/worker.yaml` (0600) outside the workspace. Example configuration
+
+```yaml
+worker_id: 82d936bfd40042b8ace68ebc945f3c23
+worker_label: laptop
+registry_url: https://registry.example.com
+default_allowed_job_types: [status.publish]
+customers:
+  example-customer:
+    workspace_dir: /absolute/path/to/workspace
+```
+
+Optional per-customer `aws_profile` and `role_arn` override workspace settings locally.
+Set `allowed_job_types: []` on a binding to disable it. Review and edit the file locally to
+move a binding. Restart the worker after changes. Use a non-sensitive label. The ID and
+label are informational. Only trusted administrators should operate workers because the shared
+bearer grants full administrator access.
+
+Choose **Publish status now** on customer detail. The worker polls every 3–5 seconds when
+idle and processes one job at a time. It checks the registry URL, customer, account, home
+region and installer stack name, verifies AWS identity and publishes without updating local
+state or templates. Ctrl+C or SIGTERM stops polling after the current job. If a lease expires,
+check snapshot history before requesting a fresh publication. An upload already in flight
+may have succeeded. Direct CLI use remains independent of the worker.
 
 ## Uninstallation Safety
 

@@ -100,14 +100,14 @@ The generation route and registry-wide `/api/v1/changes` feed are paginated newe
 filters include customer, generation, severity, and receipt-time `since`. Existing change
 classification, settled-state handling, actor attribution, and receipt-time presentation remain
 unchanged. Changes are detected only when a snapshot is published, so freshness is bounded by the
-last `lza registry publish`.
+last accepted CLI or worker publication.
 
 ## Greenfield development policy
 
 Backward compatibility with earlier application versions, database schemas, snapshot formats,
 workspace metadata, or API contracts is not required unless the project owner requests it.
-Alembic remains the schema-management mechanism. The backend uses a single clean initial migration;
-existing development databases may be recreated by the owner when needed. This implementation
+Alembic remains the schema-management mechanism. The jobs migration follows the initial v2 registry migration.
+Existing development databases may be recreated by the owner when needed. This implementation
 does not reset or modify any existing database.
 
 ## Workbench and frontend cutover
@@ -118,5 +118,6 @@ uses customer IDs for navigation, shows active generation status on customer det
 generation-specific snapshot and Observed Changes history. Customer registration and generation
 closure use the customer-centric API.
 
-This cutover does not implement worker commands or job coordination; those remain planned in
-[job execution design](job-execution-design.md).
+The [read-only worker](job-execution-design.md#11-the-first-slice-framework--statuspublish)
+uses this same intake. A job records dispatch and completion independently. Lease loss after
+intake cannot roll back a snapshot, and job status alone never changes observations.

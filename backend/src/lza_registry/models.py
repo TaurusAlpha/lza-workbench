@@ -1,4 +1,4 @@
-"""Customer, generation, and snapshot records persisted in PostgreSQL."""
+"""Customer, generation, job, and snapshot records persisted in PostgreSQL."""
 
 from datetime import datetime
 from enum import StrEnum
@@ -79,3 +79,31 @@ class Snapshot(Base):
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
     payload: Mapped[dict] = mapped_column(JSONB)
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    __table_args__ = (
+        Index("uq_job_request", "customer_id", "idempotency_key", unique=True),
+        Index("ix_job_queue", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(), primary_key=True)
+    customer_id: Mapped[str] = mapped_column(ForeignKey("customer.id"))
+    generation_id: Mapped[str | None] = mapped_column(ForeignKey("generation.id"))
+    job_type: Mapped[str]
+    job_class: Mapped[str]
+    status: Mapped[str]
+    idempotency_key: Mapped[str]
+    lease_token_hash: Mapped[str | None]
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    worker_id: Mapped[str | None]
+    worker_label: Mapped[str | None]
+    error_code: Mapped[str | None]
+    error_summary: Mapped[str | None]
+    result_summary: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

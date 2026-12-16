@@ -8,7 +8,7 @@ running `make file-architecture`.
 
 ```text
 Engineer machine                                      Central deployment
-  Workbench (lza CLI + Local GUI)                       Browser runs the Frontend
+  Workbench (CLI + Local GUI + worker)                 Browser runs the Frontend
     ├── Local workspace and AWS                          │ loads page and reads registry API
     └── Agent channel ─── POST snapshot ─────────────► server container (FastAPI + static bundle)
                                                          └── db container (PostgreSQL)
@@ -29,7 +29,7 @@ Engineer machine                                      Central deployment
 
 - **Workbench** is the executor on the engineer's machine, the agent in the architecture.
 - **Agent channel** is Workbench's outbound snapshot publication path in `interfaces/agent`. It
-  runs inside `lza registry publish`.
+  runs inside `lza registry publish` and `lza worker run`.
 - **Local GUI** is the page inside Workbench; the current interface for operations. Keep it working and
   fix defects; do not start new Web-only features without discussion, because the "Unified Web
   Interface and Local Job Execution" direction in ROADMAP.md may replace it.
@@ -37,7 +37,7 @@ Engineer machine                                      Central deployment
 - **Backend** is the central FastAPI application that implements the registry API.
 - **Frontend** is the central browser application for viewing customers, active generation status,
   snapshots, and Observed Changes. Its customer list shows a seven-day change count; a `+` marks a
-  lower bound. Customer detail retains generation-scoped history.
+  lower bound. Customer detail requests publication and retains generation-scoped history.
 - **Registry** is the Backend's current function of managing customers, generations, and snapshots.
 - **Workspace** is a local directory with configuration and state used to operate an LZA deployment.
 - **Customer** is the registry record that owns target expectations and groups generations.
@@ -45,7 +45,7 @@ Engineer machine                                      Central deployment
   most one active generation and retains prior generations for history.
 - **Snapshot** is one versioned publication of observed customer deployment status, stored with
   its generation and receipt time.
-- **Worker and job execution** remain planned; no worker commands or job queue are implemented.
+- **Worker** polls the registry for `status.publish` jobs using explicit local customer bindings.
 
 ## Repository Overview
 
@@ -153,15 +153,18 @@ workbench/src/lza_workbench/                                  # LZA Workbench pa
 │   │   ├── status.py                                         # CLI commands and presentation for workspace status views.
 │   │   ├── uninstall.py                                      # CLI command handler and rendering for lza uninstall.
 │   │   └── workspace.py                                      # CLI commands and presentation for workspace lifecycle.
-│   └── web/                                                  # Web interface for LZA Workbench workflows.
-│       ├── static/                                           # Browser HTML, CSS, and JavaScript assets.
-│       ├── app.py                                            # FastAPI application factory for the local Workbench interface.
-│       ├── context.py                                        # Active workspace state for the local Web interface.
-│       ├── dev.py                                            # Development mode endpoints and live-reload event streaming.
-│       ├── main.py                                           # Local Uvicorn server entrypoint for the Web interface.
-│       ├── serializers.py                                    # Response serialization helpers for the Web interface.
-│       ├── status.py                                         # Status API adapter for the Web interface.
-│       └── uninstall.py                                      # Web API router for LZA uninstallation operations.
+│   ├── web/                                                  # Web interface for LZA Workbench workflows.
+│   │   ├── static/                                           # Browser HTML, CSS, and JavaScript assets.
+│   │   ├── app.py                                            # FastAPI application factory for the local Workbench interface.
+│   │   ├── context.py                                        # Active workspace state for the local Web interface.
+│   │   ├── dev.py                                            # Development mode endpoints and live-reload event streaming.
+│   │   ├── main.py                                           # Local Uvicorn server entrypoint for the Web interface.
+│   │   ├── serializers.py                                    # Response serialization helpers for the Web interface.
+│   │   ├── status.py                                         # Status API adapter for the Web interface.
+│   │   └── uninstall.py                                      # Web API router for LZA uninstallation operations.
+│   └── worker/                                               # Outbound read-only registry worker.
+│       ├── config.py                                         # Restricted local customer bindings for one HTTPS registry.
+│       └── runner.py                                         # Poll for typed publication jobs and renew leases during read-only collection.
 ├── pipeline/                                                 # Pipeline feature package.
 │   ├── failures.py                                           # Pipeline failure interpretation shared by monitoring and status workflows.
 │   ├── model.py                                              # Pipeline domain models.
@@ -205,14 +208,15 @@ workbench/src/lza_workbench/                                  # LZA Workbench pa
 └── errors.py                                                 # Common exception types for LZA Workbench.
 
 backend/src/lza_registry/                                     # Central service for registering LZA customers and installations.
-├── api.py                                                    # Administrator endpoints for registry lifecycle, snapshots, status, and change feeds.
+├── api.py                                                    # Administrator endpoints for registry lifecycle, jobs, snapshots, status, and change feeds.
 ├── auth.py                                                   # Administrator bearer-token configuration and authentication.
 ├── changes.py                                                # Derive and page generation-scoped observed changes from snapshot history.
 ├── db.py                                                     # PostgreSQL connection and request-scoped sessions.
 ├── intake.py                                                 # Validate and append customer-centric v2 snapshots.
+├── jobs.py                                                   # Customer publication queue and worker lease protocol.
 ├── lifecycle.py                                              # Persist and query registry customer and generation lifecycle records.
 ├── main.py                                                   # FastAPI startup, validation errors, liveness, and web serving for the registry.
-├── models.py                                                 # Customer, generation, and snapshot records persisted in PostgreSQL.
+├── models.py                                                 # Customer, generation, job, and snapshot records persisted in PostgreSQL.
 ├── schemas.py                                                # Typed API contracts for registry registration, lookup, and health.
 ├── snapshot_schema.py                                        # Versioned wire contract for snapshots published to the registry.
 └── snapshot_view.py                                          # Project generation status from timestamp-ordered v2 snapshot history.

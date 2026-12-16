@@ -52,6 +52,8 @@ if (web_dist / "assets").is_dir():
 @app.exception_handler(RequestValidationError)
 async def handle_request_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
     operation_id = getattr(request.scope.get("route"), "operation_id", None)
+    if operation_id in {"enqueueJob", "claimJob", "heartbeatJob", "completeJob"}:
+        return JSONResponse(status_code=422, content={"detail": "Invalid job request"})
     if operation_id != "publishCustomerSnapshot":
         return await request_validation_exception_handler(request, exc)
 

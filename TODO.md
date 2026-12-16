@@ -47,7 +47,7 @@ are identified explicitly in their reference sections.
 ### Registry
 
 - `lza registry publish`
-- `lza worker bind`, `lza worker run` (planned)
+- `lza worker bind`, `lza worker run`
 
 ## Command Reference and Feature Work
 
@@ -315,13 +315,25 @@ Implemented registry work:
   isolated test database. The clean initial migration and complete backend suite passed against a
   disposable PostgreSQL instance.
 
-### Read-only worker (planned)
+### Read-only worker
 
-- [ ] Add `lza worker bind` for explicit local customer mapping and `lza worker run` for outbound
-  job polling. Implement only read-only job claim, heartbeat, expiry and completion for
-  `status.publish`. Reuse verified explicit-target collection without workspace writes. Add
-  the customer detail action and job state display.
-  [First slice](docs/job-execution-design.md#11-the-first-slice-framework--statuspublish)
+- [x] Implement `lza worker bind`, outbound `lza worker run`, persistent customer jobs,
+  lease handling and the customer detail action for `status.publish`.
+- [x] Verify the queue against disposable PostgreSQL and exercise worker publication with
+  simulated AWS reads, including rejected targets and unchanged workspace state and template.
+- [ ] Complete [manual worker acceptance](docs/job-execution-design.md#11-the-first-slice-framework--statuspublish)
+  against an HTTPS registry and an externally authenticated test workspace.
+
+### Planned worker operations
+
+- [ ] Display Workbench job outcomes separately from observed AWS resource and pipeline status.
+  Never show `interrupted` as a pipeline status.
+- [ ] Bind plans to reviewed targets and operation-specific revisions without a fixed TTL.
+  Recheck identity, revisions, digest and live preconditions immediately before mutation,
+  independently of worker lease expiry. Cover external changes with unchanged Git revisions.
+- [ ] Refresh affected observations after failed, interrupted or partially completed mutations.
+  Preserve recovery gates until [reconciliation](docs/job-execution-design.md#4-mutation-concurrency-and-recovery)
+  establishes that conflicting operations are safe.
 
 ## Observed Changes
 
@@ -346,7 +358,7 @@ Planned work:
 - [x] Ship a recent-changes indicator and read-only change list in the customer-centric frontend,
   with history scoped to the selected generation.
 - [x] Document the known limitation: changes are detected only when a snapshot is published, so
-  detection is as fresh as the last `lza registry publish`. Scheduled publication is a separate,
+  detection is as fresh as the last accepted CLI or worker publication. Scheduled publication is a separate,
   later decision.
 
 Change rules:

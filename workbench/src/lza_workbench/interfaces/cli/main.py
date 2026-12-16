@@ -66,6 +66,8 @@ from lza_workbench.interfaces.cli.workspace import (
 from lza_workbench.interfaces.cli.workspace import (
     workspace_init_command as run_cli_workspace_init,
 )
+from lza_workbench.interfaces.worker.config import bind
+from lza_workbench.interfaces.worker.runner import run_worker
 
 app = typer.Typer(
     help="LZA Workbench CLI",
@@ -205,6 +207,23 @@ app.add_typer(config_app, name="config")
 app.add_typer(installer_app, name="installer")
 app.add_typer(pipeline_app, name="pipeline")
 app.add_typer(status_app, name="status")
+worker_app = typer.Typer(help="Manage the local publication worker.", no_args_is_help=True)
+app.add_typer(worker_app, name="worker")
+
+
+@worker_app.command("bind")
+def worker_bind(workspace_dir: Path = Path("."), worker_label: str | None = None) -> None:
+    """Bind the customer from the workspace registry link."""
+    customer_id = bind(workspace_dir, worker_label)
+    typer.echo(f"Bound {customer_id} for local status publication.")
+
+
+@worker_app.command("run")
+def worker_run() -> None:
+    """Poll the registry until stopped, finishing any current publication."""
+    run_worker()
+
+
 registry_app = typer.Typer(help="Publish status to the customer registry.", no_args_is_help=True)
 app.add_typer(registry_app, name="registry")
 

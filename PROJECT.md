@@ -194,11 +194,22 @@ The Web GUI is the primary planned interactive interface. The CLI remains a supp
 for automation, debugging, SSH, and advanced use. Both should expose meaningful LZA actions rather
 than low-level AWS resource operations directly.
 
-The planned central interface design uses an outbound local worker over HTTPS. The server stores
+The central interface uses an outbound local worker over HTTPS. The server stores
 observations and coordinates jobs. AWS authentication, workspace bindings and execution remain on
 the engineer's machine. The CLI remains usable when the server is unreachable. Destructive
 execution stays in the terminal as capabilities migrate from the Local GUI. The customer-centric
-registry and publisher are implemented; worker commands and job coordination remain planned.
+registry queues only `status.publish`. The worker reuses the publisher with a verified explicit
+target and leaves local workspace files unchanged.
+
+Workbench is one of several ways to operate LZA. External changes are routine. Show Workbench
+job outcomes separately from observed AWS resource and pipeline status. An `interrupted` job
+does not establish the outcome of an AWS execution.
+
+Reviewed plans have no fixed TTL. Immediately before mutation, verify the target identity,
+operation-specific revisions and live preconditions. A Git revision alone is insufficient.
+Worker leases expire independently and must be valid for worker execution. After failed,
+interrupted or partially completed mutations, refresh affected observations. Keep recovery
+gates in place until reconciliation establishes that conflicting operations are safe.
 
 General principles:
 

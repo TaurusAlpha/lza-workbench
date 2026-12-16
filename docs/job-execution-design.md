@@ -2,8 +2,8 @@
 
 This document defines the planned architecture for requesting LZA operations from the central
 frontend (`frontend/`) and executing them on an engineer's machine via a local Workbench worker
-(`lza worker`). The customer-centric registry and snapshot publisher are implemented; job
-coordination and worker execution are not.
+(`lza worker`). Phase 0 implements customer-centric dispatch and execution of `status.publish`.
+Other jobs, steps, plans, progress messages, log streaming and scoped credentials remain future work.
 
 - **Customer-centric model:** A customer has at most one `ACTIVE` LZA installation (an internal generation with a server-generated ID that is never typed by users). `lza-workspace.yaml`, the UI, and the API paths address `customer_id`. Target expectations (`expected_management_account_id`, `expected_home_region`, `expected_installer_stack_name`) belong to the customer; a different account or region means a different customer.
 - **Generation lifecycle:** Registration opens the first generation. Explicit administrator
@@ -11,9 +11,9 @@ coordination and worker execution are not.
   when no active generation exists. Confirmed terminal uninstall reporting is a later closure path.
   See the [current Registry Contract v2](registry-contract.md#current-contract) for conflicts and
   observation ordering.
-- **Credentials & local mapping (planned worker phase):** The central server (`backend/` +
-  PostgreSQL) will keep the customer registry and job metadata; it will never hold AWS credentials
-  or execute AWS operations. The local Workbench worker will poll over outbound HTTPS and execute
+- **Credentials & local mapping:** The central server (`backend/` +
+  PostgreSQL) keeps the customer registry and job metadata. It does not hold AWS credentials
+  or execute AWS operations. The local Workbench worker polls over outbound HTTPS and executes
   using the engineer's local AWS profile. The mapping
   `customer_id -> local workspace + AWS profile` remains on the engineer's machine and is never
   sent to the server.
@@ -100,12 +100,14 @@ explicitly supplied. If findings clear, that guard permits apply.
 - **Customer & generation scoping:** Jobs address `customer_id` (and the server attaches the customer's current `ACTIVE` internal `generation_id` when relevant).
 - **States:**
   - Job states: `queued`, `claimed`, `running`, `succeeded`, `failed`, `partially_completed`, `interrupted`, `cancelled`, `expired`.
+  - Display job outcomes separately from observed AWS resource and pipeline status. Never
+    display `interrupted` as a pipeline status. A pipeline may continue after lease loss.
   - Step states (`job_steps`): `pending`, `running`, `succeeded`, `failed`, `skipped`.
   - Step fields: `step_name`, `step_order`, `status`, `started_at`, `finished_at`, `output_summary`, `error_code`, `error_message`.
 - **Idempotency & retry:**
   - Enqueue accepts client `idempotency_key` enforced via unique index on `(customer_id, idempotency_key)`.
   - Read-only jobs retry by creating a new job (`retry_of_job_id`).
-  - Mutating jobs **never** implicitly repeat completed steps. A `partially_completed` `config.deploy` offers an explicit follow-up `pipeline.start` job; an interrupted mutation requires reconciliation before a fresh plan can be reviewed and a new apply authorized.
+  - Mutating jobs **never** implicitly repeat completed steps. A `partially_completed` `config.deploy` allows an explicit follow-up `pipeline.start` only after Section 4 recovery checks; an interrupted mutation requires reconciliation before a fresh plan can be reviewed and a new apply authorized.
 - **Failure modes:**
   - Worker crashes mid-step: lease expires, job becomes `interrupted`, an unconfirmed step stays unresolved and holds the mutation gate.
   - Duplicate click in frontend: `idempotency_key` returns the existing job instead of enqueuing a second mutation.
@@ -136,12 +138,19 @@ explicitly supplied. If findings clear, that guard permits apply.
 
 - **Options:**
   1. **Boolean `overwrite_confirmed` flag on apply** (current Local GUI pattern).
-  2. **Server-stored `job_plans` record with Workbench-computed `plan_digest` + `expires_at` for non-destructive mutating jobs, and terminal-only CLI hand-off (`--plan-digest`) for destructive operations.**
+  2. **Server-stored `job_plans` record with Workbench-computed `plan_digest` and reviewed target and revisions for non-destructive mutating jobs, and terminal-only CLI hand-off (`--plan-digest`) for destructive operations.**
   3. **Worker execution of destructive jobs with interactive terminal acceptance.**
 - **Recommendation & reason:** **Option 2.** Non-destructive mutating jobs get safe web review bound to a Workbench-computed digest, while destructive operations (deleting customer resources, including uninstall) stay out of the worker entirely and require direct engineer execution in the terminal.
 - **Contract:**
   - **Digest ownership:** `plan_digest` is defined and computed **only** by Workbench (`workspace/uninstall/models.py` and feature plan modules). The server stores and displays `plan_digest` and **never** computes it.
-  - **Non-destructive mutating worker jobs:** A `*.plan` / `*.prepare` job persists a `job_plans` row: `plan_id`, `customer_id`, `job_type`, `plan_digest`, `plan_summary`, and `expires_at` (15m for config/installer). Enqueueing `*.apply` requires `plan_id` and `plan_digest`. Server records `confirmed_by`, `confirmed_at`, and rejects expired or mismatched plans (`409`/`422`). Before mutating AWS or local files, the worker re-derives the current plan/assessment and computes its digest; if `recomputed_digest != plan_digest`, the worker aborts with `PLAN_DRIFT` and marks the job `failed`.
+  - **Plan validity:** External changes are routine because Workbench does not exclusively control
+    LZA. Plans have no fixed TTL. Immediately before mutation, under the operation lock, the
+    worker or terminal CLI verifies the reviewed target identity and operation-specific revisions
+    (such as local content hashes and remote object versions), re-derives the plan and digest,
+    and checks live preconditions. Block execution if required checks fail or cannot be verified.
+    Worker execution also requires a valid lease. Renewal does not validate a plan and lease
+    expiry does not invalidate one.
+  - **Non-destructive mutating worker jobs:** A `*.plan` / `*.prepare` job persists a `job_plans` row: `plan_id`, `customer_id`, `job_type`, `plan_digest`, `plan_summary`, reviewed target identity and operation-specific revisions. Enqueueing `*.apply` requires `plan_id` and `plan_digest`. Server records `confirmed_by`, `confirmed_at`, and rejects mismatched plans (`409`/`422`). If `recomputed_digest != plan_digest`, the worker aborts with `PLAN_DRIFT` and marks the job `failed`.
   - **Destructive operations (including uninstall):** Execution stays in the terminal. The planned central UI runs the read-only `uninstall.plan` job, displays the reviewed plan, `plan_digest`, and any discovery findings, and hands the engineer `lza uninstall --plan-digest <digest>`. The CLI re-derives the plan locally, aborts if the hashed scope changes, separately checks current discovery findings, and requires terminal confirmation. Outcome reporting follows in Phase 5.
   - **Workspace affinity:** A workspace-dependent plan eligible for apply records the authenticated planning worker
     and opaque local binding ID/revision alongside its customer, generation when relevant,
@@ -160,8 +169,8 @@ explicitly supplied. If findings clear, that guard permits apply.
   - **Risk 2:** The `config.pull.prepare` / `config.push.prepare` plan hashes `requires_confirmation` and `confirmation_reason`. If no warning existed at preview, `overwrite_confirmed` is `false`. If a local edit or remote change introduces a conflict before apply, `recomputed_digest` differs and the worker aborts with `PLAN_DRIFT`.
   - **Risk 3:** `uninstall.plan` surfaces structured `discovery_findings` when any account/region/API fails and computes `plan_digest` over the exact `(account_id, region, stack_name, stack_id)`, `s3_bucket`, and `(account_id, region, resource_type, physical_id)` deletion set. Because `uninstall.apply` does not exist on the worker, the server can never execute a rebuilt deletion set; the engineer runs `lza uninstall --plan-digest <digest>` in their terminal, which re-derives locally, aborts on drift, blocks on incomplete discovery unless `--allow-incomplete-discovery` is explicitly passed, and keys resume by `(account_id, region, stack_name)`.
 - **Failure modes:**
-  - Plan expires while engineer reviews: apply is rejected (`PLAN_EXPIRED`); user re-runs preview.
-  - A background change to hashed inputs between review and execution causes a digest mismatch before mutation.
+  - An unchanged Git revision cannot establish that the target stack still permits deployment.
+  - A background change to hashed inputs between review and execution requires a new plan and confirmation.
 
 ### 4. Mutation concurrency and recovery
 
@@ -174,6 +183,11 @@ they become available. Release the gate after a known safe result or verified ca
 expires, disconnects or otherwise ends with an ambiguous side effect, mark it `interrupted` and
 keep the gate in recovery. A cancellation or a late completion cannot release it. Read-only jobs
 can expire, retry as new jobs and run during recovery.
+
+**Observation refresh.** After failed, interrupted or partially completed mutations, refresh
+affected local and AWS observations. If the executor is unavailable, arrange a separate read
+by an eligible worker or engineer. Report unavailable observations as such. Refresh alone
+cannot resolve uncertain steps or clear the central gate or local recovery marker.
 
 **Reconciliation.** An eligible worker or engineer checks authoritative systems for the recorded
 side effects and establishes that the old executor can no longer initiate writes. Use the actual
@@ -291,7 +305,7 @@ Classification: **R** = Read-only, **M** = Mutating, **D** = Destructive (termin
 | Workspace `init` / `import` / `open` | R / M | Yes (new/existing dir) | Yes (paths, profile) | No (local setup) | Stays local |
 | `uninstall.reset` (delete local progress file) | D (local) | Yes (`.lza/`) | Confirmation | No (local maintenance) | Stays local |
 | `config.init` (initial scaffold) | M / D (`--force`) | Yes (local dir) | Template choice | No (local setup) | Stays local |
-| `status.publish` ("publish status now") | R | Optional (explicit target) | No | Yes | **Phase 0 (First slice)** |
+| `status.publish` ("publish status now") | R | Workspace metadata only | No | Yes | **Phase 0 (First slice)** |
 | `pipeline.snapshot` / `pipeline.diagnostics` | R | No (explicit target + exec ID) | No | Yes | **Phase 1** |
 | `status.overview` / `status.installer` / `status.config` | R | Yes (workspace + Git) | No | Yes | **Phase 2** |
 | `installer.plan` | R | Yes (template + config) | No | Yes | **Phase 2** |
@@ -307,7 +321,26 @@ Classification: **R** = Read-only, **M** = Mutating, **D** = Destructive (termin
 
 - **Phase 5 (Uninstall hand-off & generation closure):** The planned central UI runs `uninstall.plan` (Phase 2), displays the reviewed plan, `plan_digest`, and any `discovery_findings`, and offers `lza uninstall --plan-digest <digest>` with the equivalent CLI scope/options for the engineer to run in their terminal. An uninstall report must identify the bound stack and match the active generation at close time. Delayed reports for prior generations leave the current generation intact. Explicit administrator close is available with Registry Contract v2.
 
-### 11. Planned First Slice: Framework + `status.publish`
+### 11. The First Slice: Framework + `status.publish`
+
+Phase 0 is implemented. See [worker setup](../workbench/README.md#local-worker).
+All routes below require the registry administrator bearer and use the `/api/v1` prefix.
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /customers/{customer_id}/jobs` | Send `{"job_type":"status.publish","idempotency_key":"unique-request-id"}`. Reusing the key returns the same job for this customer. Use a new key for a new attempt. |
+| `GET /customers/{customer_id}/jobs` | List jobs newest first. |
+| `GET /jobs/{job_id}` | Read current status and server-generated summaries. |
+| `POST /worker/jobs/claim` | Protocol 1, schema 1. Return the oldest eligible unlocked job with its target and lease token, or JSON `null`. |
+| `POST /worker/jobs/{job_id}/heartbeat` | Send `lease_token` immediately to enter `running`, every 20 seconds during work and before snapshot upload. Each renewal grants 60 seconds. |
+| `POST /worker/jobs/{job_id}/complete` | Send `lease_token` and `status` of `succeeded` or `failed`. Failures require `error_code` of `INVALID_BINDING`, `AWS_CONTEXT_MISMATCH` or `PUBLICATION_FAILED`. Replaying an identical completion returns the original result. |
+
+Lease ownership uses the token, stored as a hash. Invalid transitions and expired or wrong
+leases return 409. Queue reads, enqueue and claim sweep expired jobs. Heartbeat and completion
+check expiry under the job row lock. Interrupted jobs require a new request. Polling job detail
+every three seconds can skip brief intermediate states. Success means snapshot intake accepted
+the payload. Individual resource outcomes still follow Registry Contract v2.
+
 
 - **Scope:** Minimal customer-centric job queue/lease/completion framework plus one read-only job type: `status.publish` ("publish status now"), after the registry contract migration to customer-centric URLs (Section 12).
 - **Options:**
@@ -321,8 +354,8 @@ Classification: **R** = Read-only, **M** = Mutating, **D** = Destructive (termin
 - **Acceptance criteria (checkable by eye against the running system):**
   1. **Happy path:** Click `"Publish status now"` with `lza worker run` active -> job transitions `queued -> claimed -> running -> succeeded`, customer `observed_at` updates, and new snapshot appears.
   2. **Deferred worker:** Click `"Publish status now"` with worker stopped -> job stays `queued` in UI; start `lza worker run` -> worker claims and completes it.
-  3. **Account/region mismatch:** Configure local AWS profile to a different account or region -> job fails with `AWS_CONTEXT_MISMATCH`, UI shows sanitized error, and no snapshot is published.
-  4. **Worker crash / lease expiry:** Kill `lza worker run` mid-job -> after 60s lease TTL, server shows job `interrupted`. If intake already committed, the snapshot remains valid independently of job completion.
+  3. **Account/region mismatch:** Select a profile in a different account or change the workspace home region -> job fails with `AWS_CONTEXT_MISMATCH`, UI shows sanitized error, and no snapshot is published.
+  4. **Worker crash / lease expiry:** Force-stop the worker mid-job without graceful shutdown -> after 60s lease TTL, server shows job `interrupted`. If intake already committed, the snapshot remains valid independently of job completion.
   5. **Disallowed job type:** Enqueue any job type other than `status.publish` -> worker does not claim/execute it (or rejects with `JOB_TYPE_NOT_ALLOWED`).
   6. **Zero incidental local writes (Risk 4):** Compare mtime/contents of `.lza/state.json` and `AWSAccelerator-InstallerStack.template` before and after `status.publish` -> unchanged.
 
@@ -330,17 +363,17 @@ Classification: **R** = Read-only, **M** = Mutating, **D** = Destructive (termin
 
 Registry Contract v2 is implemented across the backend, Workbench publisher and frontend. Its
 customer-centric intake, lifecycle, history, and cutover behavior is defined in the
-[current contract](registry-contract.md#current-contract). PostgreSQL-backed verification remains
-pending. A future read-only worker will reuse the same customer-centric publication path as the CLI.
+[current contract](registry-contract.md#current-contract). Registry v2 passed automated integration and manual acceptance.
+The read-only worker reuses the CLI publication path.
 
 ### Phase gates
 
 | Phase | Requirements |
 | --- | --- |
-| 0 · Registry v2, then `status.publish` | Registry v2 cutover is implemented; isolated PostgreSQL verification remains pending. Worker jobs, explicit-target publication reuse, and lease-expiry handling remain planned. |
+| 0 · Registry v2, then `status.publish` | Registry v2 accepted. Worker automated checks passed with isolated PostgreSQL and mocked AWS. Manual worker acceptance pending. |
 | 1 · AWS reads | Explicit targets and execution IDs, credential failure reporting, bounded and redacted diagnostics. |
 | 2 · Workspace reads and plans | Side-effect-free previews, opaque binding identity/revision on workspace-dependent plans, and structured discovery findings on uninstall previews. |
-| 3 · First mutation | Scoped worker credentials, authorized confirmation bound to a plan, apply affinity where required, central recovery gate, shared local operation lock and recovery marker, and durable step outcomes. |
+| 3 · First mutation | Scoped worker credentials, authorized confirmation bound to a plan, apply affinity where required, central recovery gate, shared local operation lock and recovery marker, and durable step outcomes, live plan revalidation and post-mutation observation refresh. |
 | 4 · Installer deployment | Operation-specific CloudFormation recovery and terminal hand-off for the stack deletion/replacement branch. |
 | 5 · Uninstall hand-off and reporting | Reviewed scope and terminal execution, removal of GUI apply as the flow is replaced, and target-bound completion reporting if automatic closure is enabled. |
 

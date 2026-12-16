@@ -4,6 +4,92 @@
  */
 
 export interface paths {
+    "/api/v1/customers/{customer_id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Jobs */
+        get: operations["listJobs"];
+        put?: never;
+        /** Enqueue */
+        post: operations["enqueueJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Job */
+        get: operations["getJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker/jobs/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim */
+        post: operations["claimJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker/jobs/{job_id}/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Heartbeat */
+        post: operations["heartbeatJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker/jobs/{job_id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete */
+        post: operations["completeJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/customers/{customer_id}/generations/{generation_id}/snapshots": {
         parameters: {
             query?: never;
@@ -196,6 +282,36 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Assignment */
+        Assignment: {
+            /** Job Id */
+            job_id: string;
+            customer_id: components["schemas"]["RegistryId"];
+            job_type: components["schemas"]["JobType"];
+            /**
+             * Job Class
+             * @constant
+             */
+            job_class: "read_only";
+            /**
+             * Job Schema Version
+             * @constant
+             */
+            job_schema_version: 1;
+            /** Lease Token */
+            lease_token: string;
+            /**
+             * Lease Expires At
+             * Format: date-time
+             */
+            lease_expires_at: string;
+            /** Expected Management Account Id */
+            expected_management_account_id: string;
+            /** Expected Home Region */
+            expected_home_region: string;
+            /** Expected Installer Stack Name */
+            expected_installer_stack_name: string;
+        };
         /** @enum {string} */
         ChangeCategory: "version_change" | "stack_status_change" | "resource_absent" | "resource_reappeared" | "repository_change" | "pipeline_identity_change" | "pipeline_result_change";
         /** ChangeContext */
@@ -220,6 +336,36 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** Claim */
+        Claim: {
+            worker_id: components["schemas"]["JobIdentifier"];
+            /** Worker Label */
+            worker_label: string;
+            /**
+             * Protocol Version
+             * @constant
+             */
+            protocol_version: 1;
+            workbench_version: components["schemas"]["JobIdentifier"];
+            /** Customer Ids */
+            customer_ids: components["schemas"]["RegistryId"][];
+            /** Allowed Job Types */
+            allowed_job_types: components["schemas"]["JobType"][];
+            /** Supported Job Types */
+            supported_job_types: {
+                [key: string]: number;
+            };
+        };
+        /** Completion */
+        Completion: {
+            lease_token: components["schemas"]["JobIdentifier"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "succeeded" | "failed";
+            error_code?: components["schemas"]["Failure"] | null;
+        };
         /** CustomerCreate */
         CustomerCreate: {
             id: components["schemas"]["RegistryId"];
@@ -241,6 +387,13 @@ export interface components {
              */
             created_at: string;
         };
+        /** Enqueue */
+        Enqueue: {
+            job_type: components["schemas"]["JobType"];
+            idempotency_key: components["schemas"]["JobIdentifier"];
+        };
+        /** @enum {string} */
+        Failure: "AWS_CONTEXT_MISMATCH" | "INVALID_BINDING" | "PUBLICATION_FAILED";
         /** GenerationClose */
         GenerationClose: {
             reason: components["schemas"]["RequiredText"];
@@ -311,6 +464,46 @@ export interface components {
             status: "ok";
         };
         Identifier: string;
+        JobIdentifier: string;
+        /** @constant */
+        JobType: "status.publish";
+        /** JobView */
+        JobView: {
+            /** Id */
+            id: string;
+            customer_id: components["schemas"]["RegistryId"];
+            job_type: components["schemas"]["JobType"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "claimed" | "running" | "succeeded" | "failed" | "interrupted";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Claimed At */
+            claimed_at: string | null;
+            /** Completed At */
+            completed_at: string | null;
+            /** Lease Expires At */
+            lease_expires_at: string | null;
+            /** Worker Id */
+            worker_id: string | null;
+            /** Worker Label */
+            worker_label: string | null;
+            /** Error Code */
+            error_code: string | null;
+            /** Error Summary */
+            error_summary: string | null;
+            /** Result Summary */
+            result_summary: string | null;
+        };
+        /** Lease */
+        Lease: {
+            lease_token: components["schemas"]["JobIdentifier"];
+        };
         LzaVersion: string;
         ManagementAccountId: string;
         /**
@@ -520,6 +713,260 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listJobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enqueueJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Enqueue"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    claimJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Claim"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Assignment"] | null;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    heartbeatJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Lease"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    completeJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Completion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listGenerationSnapshots: {
         parameters: {
             query?: never;

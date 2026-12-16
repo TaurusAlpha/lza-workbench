@@ -1,5 +1,5 @@
 import { Alert, Badge, Button, Drawer, Loader, NativeSelect, TextInput } from '@mantine/core';
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { components, operations } from './api.generated';
@@ -20,6 +20,69 @@ const utcFormat = new Intl.DateTimeFormat('en', {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : 'Registry request failed.';
+}
+
+type Job = components['schemas']['JobView'];
+
+function pending(job?: Job | null) {
+  return !!job && ['queued', 'claimed', 'running'].includes(job.status);
+}
+
+function PublishStatus({ customerId, token, onUnauthorized }: {
+  customerId: string;
+  token: string;
+  onUnauthorized: () => void;
+}) {
+  const client = useQueryClient();
+  const key = ['publication', customerId];
+  const url = `/api/v1/customers/${encodeURIComponent(customerId)}/jobs`;
+  const current = useQuery({
+    ...registryQueryOptions,
+    queryKey: key,
+    queryFn: async ({ signal }) => {
+      const job = client.getQueryData<Job | null>(key);
+      if (job && pending(job)) {
+        return readRegistry<Job>(`/api/v1/jobs/${job.id}`, token, signal);
+      }
+      const jobs = await readRegistry<Job[]>(url, token, signal);
+      return jobs.find(pending) ?? jobs[0] ?? null;
+    },
+    refetchInterval: (query) => pending(query.state.data) ? 3000 : false,
+  });
+  const enqueue = useMutation({
+    mutationFn: (idempotency_key: string) => postRegistry<Job>(url, token, {
+      job_type: 'status.publish', idempotency_key,
+    }),
+    onSuccess: async (job) => {
+      await client.cancelQueries({ queryKey: key });
+      client.setQueryData(key, job);
+    },
+  });
+  const job = current.data;
+  const error = current.error ?? enqueue.error;
+  useEffect(() => {
+    if (error instanceof Unauthorized) onUnauthorized();
+  }, [error, onUnauthorized]);
+  useEffect(() => {
+    if (job?.status !== 'succeeded') return;
+    for (const name of ['customer-generations', 'generation-detail', 'generation-changes', 'generation-snapshots']) {
+      void client.invalidateQueries({ queryKey: [name, customerId] });
+    }
+    void client.invalidateQueries({ queryKey: ['recent-changes'] });
+  }, [client, customerId, job?.id, job?.status]);
+
+  return (
+    <div>
+      <Button size="xs" loading={enqueue.isPending} disabled={current.isPending || pending(job)}
+        onClick={() => enqueue.mutate(enqueue.isError ? enqueue.variables : crypto.getRandomValues(new Uint32Array(4)).join('-'))}>
+        Publish status now
+      </Button>
+      {job && <div role="status">{job.status} {job.error_code} {job.error_summary}</div>}
+      {error && !(error instanceof Unauthorized) && (
+        <div role="alert">Could not {enqueue.isError ? 'request' : 'check'} publication.</div>
+      )}
+    </div>
+  );
 }
 
 export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
@@ -148,7 +211,7 @@ export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
           <h1>{customer.display_name}</h1>
           <p className="identifier">{customer.id}</p>
         </div>
-        <span className="refresh-note">Refreshes every minute</span>
+        <PublishStatus customerId={customer.id} token={token} onUnauthorized={onUnauthorized} />
       </div>
 
       <section className="table-panel customer-target" aria-label="Customer target">
