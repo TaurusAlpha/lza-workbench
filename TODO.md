@@ -331,6 +331,13 @@ Implemented registry work:
 - [ ] Manually verify Phase 0.1 over HTTPS with a test workspace, including idle presence, offline
   assignment, successful publication, revocation and re-enrollment.
 
+### AWS-native customer onboarding (Phase 0.2)
+
+- [x] Adopt existing deployments with connected init, match customers by management account,
+  download configuration read-only and authorize the worker automatically.
+- [ ] Verify Phase 0.2 over HTTPS using two independent engineer workspaces and AWS profiles.
+  Verify publication, access blocking and the deployed repository types used in practice.
+
 ### Planned worker operations
 
 - [ ] Display Workbench job outcomes separately from observed AWS resource and pipeline status.

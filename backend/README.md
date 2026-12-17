@@ -22,8 +22,9 @@ From the repository root, run `make up`. The build generates a private `deploy/.
 random local credentials if the file is missing. Use `make down` to stop the stack and retain
 its data.
 
-Phase 0.1 adds migration `0003_workers`. In **Workers**, create a registration, assign customers,
-and revoke or reissue enrollment as needed. Place the registry behind a trusted HTTPS endpoint
+For Phase 0.2, use a fresh database. The Alembic revisions define a unique management account and
+a durable block per worker and customer. In **Workers**, create registrations and manage access as
+needed. Connected init grants customer access automatically after successful local adoption. Place the registry behind a trusted HTTPS endpoint
 for worker use. See [local setup and enrollment](../workbench/README.md#local-worker).
 
 To run Compose directly from `deploy/`, copy `.env.example` to `.env` if needed and fill in

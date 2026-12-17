@@ -111,11 +111,11 @@ function CustomerList({ token, onUnauthorized, onOpenCustomer }: {
       <div className="page-heading">
         <div>
           <h1>Customers</h1>
-          <p>Deployment status and AWS observations across the registry.</p>
+          <p>Customers appear here after an engineer connects an existing deployment with <code>lza init --connected</code>.</p>
         </div>
         <div className="heading-actions">
           {customersQuery.data && <span className="refresh-note">Refreshes every minute</span>}
-          <Button onClick={() => setRegistrationOpen(true)}>Register customer</Button>
+          <Button onClick={() => setRegistrationOpen(true)}>Register manually</Button>
         </div>
       </div>
       {customersQuery.isPending && <div className="notice" role="status"><Loader size="sm" /> Loading customers…</div>}

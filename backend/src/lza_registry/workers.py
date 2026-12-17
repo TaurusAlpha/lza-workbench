@@ -86,6 +86,7 @@ class WorkerView(BaseModel):
     supported_job_types: dict[JobType, int]
     local_customer_ids: list[RegistryId]
     authorized_customer_ids: list[RegistryId]
+    denied_customer_ids: list[RegistryId]
     ready_customer_ids: list[RegistryId]
     authorized_job_types: list[JobType]
     revoked_at: AwareDatetime | None
@@ -95,7 +96,7 @@ def authorized_customers(session: Session, worker: Worker) -> list[str]:
     return list(
         session.scalars(
             select(WorkerCustomer.customer_id)
-            .where(WorkerCustomer.worker_id == worker.id)
+            .where(WorkerCustomer.worker_id == worker.id, WorkerCustomer.denied.is_(False))
             .order_by(WorkerCustomer.customer_id)
         )
     )
@@ -123,6 +124,13 @@ def worker_view(session: Session, worker: Worker) -> WorkerView:
         supported_job_types=supported,
         local_customer_ids=worker.local_customer_ids or [],
         authorized_customer_ids=assigned,
+        denied_customer_ids=list(
+            session.scalars(
+                select(WorkerCustomer.customer_id)
+                .where(WorkerCustomer.worker_id == worker.id, WorkerCustomer.denied.is_(True))
+                .order_by(WorkerCustomer.customer_id)
+            )
+        ),
         ready_customer_ids=sorted(ready.intersection(assigned))
         if supported.get("status.publish") == 1
         else [],
@@ -137,7 +145,9 @@ def list_workers(
 ) -> list[WorkerView]:
     query = select(Worker).order_by(Worker.display_name, Worker.id)
     if customer_id is not None:
-        query = query.join(WorkerCustomer).where(WorkerCustomer.customer_id == customer_id)
+        query = query.join(WorkerCustomer).where(
+            WorkerCustomer.customer_id == customer_id, WorkerCustomer.denied.is_(False)
+        )
     return [worker_view(session, worker) for worker in session.scalars(query)]
 
 
@@ -209,8 +219,11 @@ def assign_customer(
     worker = locked_worker(session, worker_id)
     if session.get(Customer, customer_id) is None:
         raise HTTPException(404, "Customer not found")
-    if session.get(WorkerCustomer, (worker_id, customer_id)) is None:
+    link = session.get(WorkerCustomer, (worker_id, customer_id))
+    if link is None:
         session.add(WorkerCustomer(worker_id=worker_id, customer_id=customer_id))
+    else:
+        link.denied = False
     result = worker_view(session, worker)
     session.commit()
     return result
@@ -224,9 +237,13 @@ def unassign_customer(
 ) -> WorkerView:
     worker = locked_worker(session, worker_id)
     link = session.get(WorkerCustomer, (worker_id, customer_id))
-    if link:
-        session.delete(link)
-        interrupt_worker_jobs(session, worker, customer_id)
+    if session.get(Customer, customer_id) is None:
+        raise HTTPException(404, "Customer not found")
+    if link is None:
+        session.add(WorkerCustomer(worker_id=worker_id, customer_id=customer_id, denied=True))
+    else:
+        link.denied = True
+    interrupt_worker_jobs(session, worker, customer_id)
     result = worker_view(session, worker)
     session.commit()
     return result

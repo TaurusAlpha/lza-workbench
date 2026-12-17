@@ -297,6 +297,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/worker/onboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Onboard */
+        post: operations["onboardCustomer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/worker/jobs/claim": {
         parameters: {
             query?: never;
@@ -705,6 +722,22 @@ export interface components {
             /** Stale */
             stale: boolean;
         };
+        /** OnboardingRequest */
+        OnboardingRequest: {
+            management_account_id: components["schemas"]["ManagementAccountId"];
+            home_region: components["schemas"]["RequiredText"];
+            installer_stack_name: components["schemas"]["RequiredText"];
+            installer_stack_id: components["schemas"]["RequiredText"];
+            /**
+             * Check Only
+             * @default false
+             */
+            check_only: boolean;
+        };
+        /** OnboardingResult */
+        OnboardingResult: {
+            customer_id: components["schemas"]["RegistryId"] | null;
+        };
         PublicationId: string;
         /** PublishedConfigurationRepository */
         PublishedConfigurationRepository: {
@@ -858,6 +891,8 @@ export interface components {
             local_customer_ids: components["schemas"]["RegistryId"][];
             /** Authorized Customer Ids */
             authorized_customer_ids: components["schemas"]["RegistryId"][];
+            /** Denied Customer Ids */
+            denied_customer_ids: components["schemas"]["RegistryId"][];
             /** Ready Customer Ids */
             ready_customer_ids: components["schemas"]["RegistryId"][];
             /** Authorized Job Types */
@@ -1812,6 +1847,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkerCredential"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    onboardCustomer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnboardingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingResult"];
                 };
             };
             /** @description Validation Error */

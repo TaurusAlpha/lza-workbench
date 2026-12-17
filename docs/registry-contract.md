@@ -2,7 +2,7 @@
 
 ## Current contract
 
-The public identity is `customer_id`. The backend accepts v2 snapshots at
+The public API identity is `customer_id`. The AWS management account ID is the unique onboarding match key. The backend accepts v2 snapshots at
 `POST /api/v1/customers/{customer_id}/snapshots`. A snapshot has integer `schema_version: 2`,
 the same `customer_id`, and no generation or installation ID. Workbench verifies the AWS account
 and region before collection and sends the administrator token as a bearer credential. Workbench
@@ -69,7 +69,9 @@ registered customer target. An `OBSERVED` installer stack requires a stack ID wh
 that account, region, and name, plus a timestamped live observation. Non-observed outcomes do not
 provide lifecycle identity.
 
-Only live evidence can bind or open a generation. Publishers must not synthesize a fresh timestamp
+Current live evidence can bind or open a generation. Connected onboarding can also bind an initial
+generation or an existing unbound active generation from a trusted worker's locally verified
+installer ARN. Publishers must not synthesize a fresh timestamp
 for cached observations.
 
 ## Timestamp and clock-skew policy
@@ -106,7 +108,9 @@ last accepted CLI or worker publication.
 
 Backward compatibility with earlier application versions, database schemas, snapshot formats,
 workspace metadata, or API contracts is not required unless the project owner requests it.
-Alembic remains the schema-management mechanism. The jobs migration follows the initial v2 registry migration.
+Alembic remains the schema-management mechanism. The initial registry and worker revisions define
+the unique management account and worker access policy for fresh installations. Phase 0.2 has no
+upgrade or backfill for databases created from earlier revisions.
 Existing development databases may be recreated by the owner when needed. This implementation
 does not reset or modify any existing database.
 

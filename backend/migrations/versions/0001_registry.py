@@ -15,7 +15,7 @@ def upgrade() -> None:
         "customer",
         sa.Column("id", sa.String(63), primary_key=True),
         sa.Column("display_name", sa.Text(), nullable=False),
-        sa.Column("expected_management_account_id", sa.String(12), nullable=False),
+        sa.Column("expected_management_account_id", sa.String(12), nullable=False, unique=True),
         sa.Column("expected_home_region", sa.Text(), nullable=False),
         sa.Column("expected_installer_stack_name", sa.Text(), nullable=False),
         sa.Column(

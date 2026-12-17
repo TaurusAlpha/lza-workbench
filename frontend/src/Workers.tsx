@@ -35,14 +35,14 @@ export function CustomerWorkers({ customerId, token, onUnauthorized }: Props & {
   const ready = workers.filter((worker) => worker.state === 'registered'
     && worker.ready_customer_ids.includes(customerId));
   return (
-    <section className="table-panel" aria-label="Assigned workers">
+    <section className="table-panel" aria-label="Connected workers">
       <Stack gap="xs" p="sm">
-        <Text fw={600}>Assigned workers</Text>
+        <Text fw={600}>Connected workers</Text>
         {query.isError ? <Text>Worker availability could not be loaded.</Text> : query.isPending ? (
           <Text>Loading workers…</Text>
         ) : (
           <>
-            {!workers.length ? <Text>No workers assigned.</Text> : workers.map((worker) => (
+            {!workers.length ? <Text>No workers connected.</Text> : workers.map((worker) => (
               <Group key={worker.id} gap="xs">
                 <Text>{worker.display_name}</Text>
                 <Badge variant="light">{availability(worker)}</Badge>
@@ -146,22 +146,33 @@ export function Workers({ token, onUnauthorized }: Props) {
               <Text>Reported operations {Object.keys(selected.supported_job_types).join(', ') || 'None'}</Text>
               <Text>Authorized operations {selected.authorized_job_types.join(', ')}</Text>
               <Text>Reported local customers {selected.local_customer_ids.join(', ') || 'None'}</Text>
-              <Text fw={600}>Assigned customers</Text>
+              <Text fw={600}>Connected customers</Text>
+              <Text size="sm">Customers connect automatically after an engineer completes connected init.</Text>
               {selected.authorized_customer_ids.map((id) => (
                 <Group key={id}>
                   <Text>{customers.data?.find((customer) => customer.id === id)?.display_name ?? id}</Text>
                   <Badge variant="light">{selected.ready_customer_ids.includes(id) ? 'Local binding reported' : 'No eligible binding reported'}</Badge>
                   <Button size="xs" variant="subtle" disabled={change.isPending}
-                    onClick={() => change.mutate({ path: `${path}/customers/${id}`, method: 'DELETE' })}>Remove assignment</Button>
+                    onClick={() => change.mutate({ path: `${path}/customers/${id}`, method: 'DELETE' })}>Block access</Button>
+                </Group>
+              ))}
+              {selected.denied_customer_ids.map((id) => (
+                <Group key={id}>
+                  <Text>{customers.data?.find((customer) => customer.id === id)?.display_name ?? id}</Text>
+                  <Badge color="red" variant="light">Blocked</Badge>
+                  <Button size="xs" variant="subtle" disabled={change.isPending}
+                    onClick={() => change.mutate({ path: `${path}/customers/${id}`, method: 'PUT' })}>Restore access</Button>
                 </Group>
               ))}
               <Group align="end">
-                <Select label="Customer to assign" data={(customers.data ?? [])
-                  .filter((customer) => !selected.authorized_customer_ids.includes(customer.id))
+                <Select label="Customer access override" data={(customers.data ?? [])
+                  .filter((customer) => !selected.authorized_customer_ids.includes(customer.id) && !selected.denied_customer_ids.includes(customer.id))
                   .map((customer) => ({ value: customer.id, label: `${customer.display_name} (${customer.id})` }))}
                 value={customerId} onChange={setCustomerId} searchable />
                 <Button disabled={!customerId || change.isPending}
-                  onClick={() => change.mutate({ path: `${path}/customers/${customerId}`, method: 'PUT' })}>Assign customer</Button>
+                  onClick={() => change.mutate({ path: `${path}/customers/${customerId}`, method: 'PUT' })}>Allow access</Button>
+                <Button color="red" variant="light" disabled={!customerId || change.isPending}
+                  onClick={() => change.mutate({ path: `${path}/customers/${customerId}`, method: 'DELETE' })}>Block access</Button>
               </Group>
               <Group>
                 {selected.state !== 'revoked' && <Button color="red" variant="light" disabled={change.isPending}

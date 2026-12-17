@@ -164,6 +164,7 @@ workbench/src/lza_workbench/                                  # LZA Workbench pa
 │   │   └── uninstall.py                                      # Web API router for LZA uninstallation operations.
 │   └── worker/                                               # Outbound read-only registry worker.
 │       ├── config.py                                         # Restricted local customer bindings for one HTTPS registry.
+│       ├── onboarding.py                                     # Connect a new workspace to an existing LZA deployment via read-only discovery.
 │       └── runner.py                                         # Poll for typed publication jobs and renew leases during read-only collection.
 ├── pipeline/                                                 # Pipeline feature package.
 │   ├── failures.py                                           # Pipeline failure interpretation shared by monitoring and status workflows.
@@ -217,6 +218,7 @@ backend/src/lza_registry/                                     # Central service 
 ├── lifecycle.py                                              # Persist and query registry customer and generation lifecycle records.
 ├── main.py                                                   # FastAPI startup, validation errors, liveness, and web serving for the registry.
 ├── models.py                                                 # Customer, generation, job, and snapshot records persisted in PostgreSQL.
+├── onboarding.py                                             # Match AWS deployment assertions and grant registered workers customer access.
 ├── schemas.py                                                # Typed API contracts for registry registration, lookup, and health.
 ├── snapshot_schema.py                                        # Versioned wire contract for snapshots published to the registry.
 ├── snapshot_view.py                                          # Project generation status from timestamp-ordered v2 snapshot history.

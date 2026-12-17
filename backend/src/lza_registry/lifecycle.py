@@ -15,13 +15,16 @@ def find_customer(session: Session, customer_id: str) -> Customer | None:
     return session.get(Customer, customer_id)
 
 
-def register_customer(session: Session, body: CustomerCreate) -> Customer | None:
+def insert_customer(
+    session: Session, body: CustomerCreate, *, installer_stack_id: str | None = None
+) -> Customer | None:
+    """Insert customer and initial generation together inside the caller's transaction."""
     customer_values = body.model_dump()
     customer_id = customer_values.pop("id")
     statement = (
         insert(Customer)
         .values(id=customer_id, **customer_values)
-        .on_conflict_do_nothing(index_elements=[Customer.id])
+        .on_conflict_do_nothing()
         .returning(Customer)
     )
     customer = session.scalars(statement).one_or_none()
@@ -32,8 +35,14 @@ def register_customer(session: Session, body: CustomerCreate) -> Customer | None
         id=f"g-{uuid4().hex}",
         customer_id=customer_id,
         status=GenerationStatus.ACTIVE,
+        installer_stack_id=installer_stack_id,
     )
     session.add(generation)
+    return customer
+
+
+def register_customer(session: Session, body: CustomerCreate) -> Customer | None:
+    customer = insert_customer(session, body)
     session.commit()
     return customer
 

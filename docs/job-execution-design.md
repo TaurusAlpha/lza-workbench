@@ -379,8 +379,8 @@ the individual worker credential once. The local secret stays in private `worker
 | `POST /workers` | Administrator. Create registration and issue enrollment token. |
 | `POST /workers/{worker_id}/enrollment` | Administrator. Replace a pending token or issue a token after revocation. |
 | `POST /workers/{worker_id}/revoke` | Administrator. Invalidate credentials and interrupt leased jobs. |
-| `PUT /workers/{worker_id}/customers/{customer_id}` | Administrator. Assign customer. |
-| `DELETE /workers/{worker_id}/customers/{customer_id}` | Administrator. Remove assignment and interrupt that worker's leased jobs for the customer. |
+| `PUT /workers/{worker_id}/customers/{customer_id}` | Administrator. Explicitly allow or restore customer access. |
+| `DELETE /workers/{worker_id}/customers/{customer_id}` | Administrator. Persist an access block and interrupt that worker's leased jobs for the customer. |
 | `POST /worker/enroll` | Single-use enrollment token. Receive worker identity and credential. |
 
 Polling reports local customer IDs and those with a readable link and enabled publication. The
@@ -394,12 +394,37 @@ Revocation and assignment removal serialize with the worker's job API requests. 
 snapshots remain valid. See the [operator workflow](../workbench/README.md#local-worker).
 Phase 0.1 manual HTTPS and AWS acceptance remains open in TODO.md.
 
+### Phase 0.2 — AWS-native customer onboarding
+
+An engineer enrolls a worker once and authenticates externally. Connected `lza init` uses STS and
+CloudFormation to verify the deployed installer in the chosen home region. It checks the Registry
+target before staging the recoverable installer settings and downloading the current configuration.
+The worker sends only account, region, installer name and stack ARN to
+`POST /api/v1/worker/onboard`. A check-only request neither creates a customer nor grants access.
+The backend trusts the authenticated worker's AWS assertion. It has no AWS credentials.
+
+After download validation and local destination reservation, the worker finalizes onboarding. The
+management account unique constraint and transactional insert make concurrent registrations converge
+on one internal customer ID. The Registry checks the registered region, installer name and active
+stack identity. It rejects closed or conflicting targets. New records use the management account
+as the initial display name. Local aliases are independent.
+
+Finalization grants `status.publish` access automatically. An administrator can block a worker and
+customer pair with the existing customer access route. That decision persists across onboarding and
+re-enrollment until an administrator explicitly restores access. Job claims still require a locally
+ready binding. The workspace and registry are separate systems. If finalization succeeds and local
+installation fails, retrying matches the same customer without making it ready prematurely.
+
+Phase 0.2 precedes Phase 1 pipeline inspection. Live two-engineer acceptance remains open in TODO.md.
+
+
 ### Phase gates
 
 | Phase | Requirements |
 | --- | --- |
 | 0 · Registry v2, then `status.publish` | Registry v2 accepted. Worker automated checks passed with isolated PostgreSQL and mocked AWS. Local worker confirmed by owner. |
 | 0.1 · Worker registration | Enrollment, scoped credentials, presence and assignment implemented. Manual acceptance pending. |
+| 0.2 · Customer onboarding | Read-only connected init, account matching and automatic worker access. Manual acceptance pending. |
 | 1 · AWS reads | Explicit targets and execution IDs, credential failure reporting, bounded and redacted diagnostics. |
 | 2 · Workspace reads and plans | Side-effect-free previews, opaque binding identity/revision on workspace-dependent plans, and structured discovery findings on uninstall previews. |
 | 3 · First mutation | Authorized confirmation bound to a plan, apply affinity where required, central recovery gate, shared local operation lock and recovery marker, and durable step outcomes, live plan revalidation and post-mutation observation refresh. |

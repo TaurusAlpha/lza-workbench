@@ -315,6 +315,7 @@ def _handle_s3_pull(
         role_arn=config.aws.role_arn,
         expected_account_id=config.aws.account_id,
         require_identity=True,
+        require_expected_account=True,
         prime_credentials=config.aws.prime_credentials,
     )
     s3_client = aws_context.factory.get_client("s3")
@@ -349,7 +350,9 @@ def _handle_s3_pull(
                 f"(expected ETag {etag}, observed {post_info.etag}). Retry `lza config pull`."
             )
 
-    archive_sha256 = hashlib.sha256(zip_path.read_bytes()).hexdigest() if zip_path.is_file() else None
+    archive_sha256 = (
+        hashlib.sha256(zip_path.read_bytes()).hexdigest() if zip_path.is_file() else None
+    )
     sync_digest: str | None = None
     files_count: int | None = None
     if extract:
@@ -407,6 +410,7 @@ def _handle_s3_pull(
         aws_region=region,
         diff_result=diff_result,
         extracted=extract,
+        files_count=files_count,
     )
 
 
@@ -505,7 +509,11 @@ def _handle_git_pull(
     repo_cfg = config.configuration.repository
     remote_name = "origin"
 
-    if repo_type == "codeconnection" and not is_git_repository(config_dir):
+    if (
+        repo_type == "codeconnection"
+        and not repo_cfg.repository
+        and not is_git_repository(config_dir)
+    ):
         raise LzaError(
             "CodeConnection configuration synchronization requires an existing local Git "
             f"repository with a configured '{remote_name}' remote: {config_dir}"
@@ -515,7 +523,9 @@ def _handle_git_pull(
     destination = resolve_git_configuration_destination(
         repository_type=repo_type,
         repository_name=repo_cfg.repository_name,
-        repository_url=local_remote_url if repo_type == "codeconnection" else repo_cfg.repository,
+        repository_url=(local_remote_url or repo_cfg.repository)
+        if repo_type == "codeconnection"
+        else repo_cfg.repository,
         branch=repo_cfg.branch,
         region=config.aws.region,
     )

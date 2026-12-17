@@ -93,6 +93,7 @@ const assignedWorker: Worker = {
   authorized_job_types: ['status.publish'],
   local_customer_ids: [customer.id],
   authorized_customer_ids: [customer.id],
+  denied_customer_ids: [],
   ready_customer_ids: [customer.id],
   revoked_at: null,
 };

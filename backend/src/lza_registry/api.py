@@ -81,7 +81,7 @@ def list_generation_snapshots(
 def register_customer(body: CustomerCreate, session: RegistrySession) -> Customer:
     customer = lifecycle.register_customer(session, body)
     if customer is None:
-        raise HTTPException(status_code=409, detail="Customer ID already exists")
+        raise HTTPException(status_code=409, detail="Customer ID or management account already exists")
     return customer
 
 

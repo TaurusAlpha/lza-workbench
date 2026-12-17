@@ -34,7 +34,7 @@ class Customer(Base):
 
     id: Mapped[str] = mapped_column(String(63), primary_key=True)
     display_name: Mapped[str] = mapped_column(Text)
-    expected_management_account_id: Mapped[str] = mapped_column(String(12))
+    expected_management_account_id: Mapped[str] = mapped_column(String(12), unique=True)
     expected_home_region: Mapped[str] = mapped_column(Text)
     expected_installer_stack_name: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -133,3 +133,5 @@ class WorkerCustomer(Base):
     customer_id: Mapped[str] = mapped_column(
         ForeignKey("customer.id"), primary_key=True, index=True
     )
+
+    denied: Mapped[bool] = mapped_column(server_default=text("false"))

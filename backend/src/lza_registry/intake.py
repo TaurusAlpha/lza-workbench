@@ -83,10 +83,12 @@ def _validate_clock(body: SnapshotIntake, now: datetime) -> datetime:
     return started
 
 
-def _stack_arn_matches_target(stack_id: str, account_id: str, region: str, stack_name: str) -> bool:
+def stack_arn_matches_target(stack_id: str, account_id: str, region: str, stack_name: str) -> bool:
     parts = stack_id.split(":")
     return (
         len(parts) == 6
+        and parts[0] == "arn"
+        and parts[1].startswith("aws")
         and parts[2] == "cloudformation"
         and parts[3] == region
         and parts[4] == account_id
@@ -113,7 +115,7 @@ def accept_snapshot(session: Session, customer_id: str, body: SnapshotIntake) ->
                 "LIVE_OBSERVATION_REQUIRED",
                 "OBSERVED installer observations require a stack ID.",
             )
-        if not _stack_arn_matches_target(
+        if not stack_arn_matches_target(
             stack_id,
             customer.expected_management_account_id,
             customer.expected_home_region,

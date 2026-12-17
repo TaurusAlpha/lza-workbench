@@ -30,6 +30,7 @@ def upgrade() -> None:
         "worker_customer",
         sa.Column("worker_id", sa.String(63), sa.ForeignKey("worker.id"), primary_key=True),
         sa.Column("customer_id", sa.String(63), sa.ForeignKey("customer.id"), primary_key=True),
+        sa.Column("denied", sa.Boolean(), nullable=False, server_default=sa.false()),
     )
     op.create_index("ix_worker_customer_customer_id", "worker_customer", ["customer_id"])
 

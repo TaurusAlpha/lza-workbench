@@ -207,6 +207,13 @@ Dispatch requires a supported operation, an administratively authorized customer
 local binding. Worker snapshot intake also requires an active job lease. Direct CLI publication
 continues to use administrator authentication.
 
+Connected `lza init` adopts existing deployments using read-only AWS discovery and the configured
+configuration repository. Match customers by unique management account ID and verify region, installer
+name and stack ARN. Keep the internal customer ID stable across local aliases and independently
+authenticated workspaces. The Registry trusts registered workers' local AWS identity assertions.
+Completed onboarding grants worker access unless an administrator has blocked it. Paths, AWS
+authentication settings and configuration contents stay local. Standalone init remains independent.
+
 Workbench is one of several ways to operate LZA. External changes are routine. Show Workbench
 job outcomes separately from observed AWS resource and pipeline status. An `interrupted` job
 does not establish the outcome of an AWS execution.

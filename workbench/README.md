@@ -229,8 +229,8 @@ to the matching AWS account externally. Use an AWS profile with observation perm
 2. Run the register command below and paste the enrollment token at the hidden prompt. The token
    is single use and expires after 15 minutes.
 3. Bind the existing test workspace and start the worker.
-4. In **Workers**, open the worker, choose the customer and select **Assign customer**. Assignment
-   also works while a worker is offline.
+4. For a new workspace, use connected init below to obtain access automatically. When linking a
+   workspace manually, an administrator can also use **Allow access** in **Workers**.
 5. On customer detail, confirm the worker is online and has reported an eligible binding. Select
    **Publish status now** and wait for `succeeded`.
 
@@ -259,6 +259,42 @@ bindings for that registry. Standalone `lza registry publish` continues to use a
 The worker polls every 3–5 seconds when idle and processes one job at a time. Ctrl+C or SIGTERM
 stops polling after the current job. If a job is interrupted, check snapshot history before
 requesting a fresh publication. An upload already accepted by the registry remains valid.
+
+## Adopt an existing deployment with connected init
+
+Use a registered worker and a trusted HTTPS Registry. On each engineer's machine, authenticate to
+AWS externally and run with a local profile and the deployment's home region. For example:
+
+```sh
+aws sso login --profile engineer-a
+lza init "North workspace" --connected --aws-profile engineer-a --aws-region eu-west-1 \
+  --workspace-dir /absolute/path/to/north-workspace
+lza worker run
+```
+
+On the second machine, register a separate worker and repeat with that machine's profile, alias and
+workspace path. Both workers connect to the same customer when STS resolves the same account and
+the installer target agrees. Open **Customers**, select that customer and check **Connected workers**.
+Use **Publish status now** to verify the connection.
+
+Omit `--workspace-dir` to create a directory from the local alias in the current directory or set an
+absolute `workspace_root` in local `worker.yaml` to choose a different parent. Create the parent
+first. Use `--installer-stack-name` for a custom name. Connected init requires a new directory.
+Use standalone `lza init` without `--connected` to work independently.
+
+The worker reads installer status and template, then retrieves the configured S3 archive or Git
+branch. It records the pull baseline before finalizing Registry access. For CodeCommit, use a
+profile that resolves to the management account directly, including any role assumption in the
+profile. For CodeConnection, supply `--config-repository-url` with a credential-free HTTPS or SSH
+clone URL matching the reported owner and repository. Authenticate to Git externally. The CodeConnection
+ARN does not provide a local Git credential.
+
+Connected init reports masked and unavailable installer parameter names. It does not retrieve
+secret values. It fails if the installer version or configuration cannot be recovered. Fix the
+credentials, access, settings or target conflict and retry. If the complete workspace exists but
+the final local bind failed, run `lza worker bind --workspace-dir` with that workspace path. A
+Registry access block requires an administrator to restore access. Restart a running worker to
+pick up the new binding.
 
 ## Uninstallation Safety
 

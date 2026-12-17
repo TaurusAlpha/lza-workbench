@@ -67,6 +67,7 @@ from lza_workbench.interfaces.cli.workspace import (
     workspace_init_command as run_cli_workspace_init,
 )
 from lza_workbench.interfaces.worker.config import bind, register
+from lza_workbench.interfaces.worker.onboarding import onboard_workspace
 from lza_workbench.interfaces.worker.runner import run_worker
 
 app = typer.Typer(
@@ -243,7 +244,9 @@ def registry_publish_command(dry_run: params.DryRun = False) -> None:
         snapshot_json = publish_workspace_snapshot(dry_run=dry_run)
     except RegistrySnapshotRejected as exc:
         raise RegistrySnapshotRejected(escape(str(exc))) from None
-    typer.echo(snapshot_json if snapshot_json is not None else "Registry accepted the status snapshot.")
+    typer.echo(
+        snapshot_json if snapshot_json is not None else "Registry accepted the status snapshot."
+    )
 
 
 def _is_interactive() -> bool:
@@ -267,8 +270,38 @@ def init_command(
     dry_run: params.DryRun = False,
     force: params.Force = False,
     skip_aws_check: params.SkipAwsCheck = False,
+    connected: bool = typer.Option(
+        False, help="Adopt an existing deployment and connect to the Registry."
+    ),
+    installer_stack_name: str | None = typer.Option(
+        None, help="Live installer stack name for connected init."
+    ),
+    config_repository_url: str | None = typer.Option(
+        None, help="Local Git URL for a connected external repository."
+    ),
 ) -> None:
-    """Create a new customer-specific LZA workspace."""
+    """Create a workspace or adopt an existing deployment with --connected."""
+    if connected:
+        if force or dry_run or skip_aws_check or lza_version is not None:
+            raise LzaError(
+                "Connected init requires live discovery and a new directory. Omit --force, --dry-run, --skip-aws-check and --lza-version."
+            )
+        path, customer_id, missing = onboard_workspace(
+            customer_name=customer_name,
+            workspace_dir=workspace_dir,
+            aws_auth_type=aws_auth_type,
+            aws_profile=aws_profile or None,
+            aws_role_arn=aws_role_arn or None,
+            aws_region=aws_region,
+            stack_name=installer_stack_name,
+            repository_url=config_repository_url,
+        )
+        typer.echo(f"Connected workspace {path} to customer {customer_id}.")
+        if missing:
+            typer.echo("Installer parameters unavailable from AWS: " + ", ".join(missing))
+        return
+    if installer_stack_name or config_repository_url:
+        raise LzaError("--installer-stack-name and --config-repository-url require --connected.")
 
     run_cli_workspace_init(
         customer_name=customer_name,

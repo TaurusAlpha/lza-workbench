@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -190,13 +191,17 @@ def pull_git_branch(repo_dir: Path, remote: str, branch: str) -> None:
         )
 
 
+def _codecommit_helper(aws_profile: str) -> str:
+    return f"!aws --profile {shlex.quote(aws_profile)} codecommit credential-helper $@"
+
+
 def configure_codecommit_credential_helper(
     repo_dir: Path,
     aws_profile: str,
 ) -> None:
     if not (repo_dir / ".git").exists() and not is_git_repository(repo_dir):
         return
-    helper_cmd = f"!aws --profile {aws_profile} codecommit credential-helper $@"
+    helper_cmd = _codecommit_helper(aws_profile)
     proc1 = _run_git_command(["config", "credential.helper", helper_cmd], cwd=repo_dir)
     if proc1.returncode != 0:
         raise LzaError(
@@ -234,10 +239,17 @@ def clone_git_repository(
     aws_profile: str | None = None,
 ) -> None:
     repo_dir.parent.mkdir(parents=True, exist_ok=True)
-    args = ["clone"]
+    args = []
+    if aws_profile and "codecommit" in remote_url.lower():
+        args = [
+            "-c", "credential.helper=",
+            "-c", f"credential.helper={_codecommit_helper(aws_profile)}",
+            "-c", "credential.UseHttpPath=true",
+        ]
+    args.append("clone")
     if branch:
         args.extend(["--branch", branch])
-    args.extend([remote_url, str(repo_dir)])
+    args.extend(["--", remote_url, str(repo_dir)])
     proc = _run_git_command(args, cwd=repo_dir.parent)
     if proc.returncode != 0:
         raise LzaError(

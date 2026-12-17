@@ -37,6 +37,7 @@ class WorkerConfig(BaseModel, extra="forbid"):
     credential: SecretStr | None = None
     registry_url: HttpUrl
     default_allowed_job_types: list[JobType] = ["status.publish"]
+    workspace_root: Path | None = None
     customers: dict[CustomerId, Binding] = Field(default_factory=dict)
 
     @field_validator("registry_url")
@@ -51,6 +52,13 @@ class WorkerConfig(BaseModel, extra="forbid"):
         ):
             raise ValueError("Expected a registry HTTPS URL")
         return url
+
+    @field_validator("workspace_root")
+    @classmethod
+    def absolute_workspace_root(cls, root: Path | None) -> Path | None:
+        if root is not None and not root.expanduser().is_absolute():
+            raise ValueError("workspace_root must be an absolute path")
+        return root
 
     def enabled(self, customer_id: str) -> bool:
         binding = self.customers.get(customer_id)

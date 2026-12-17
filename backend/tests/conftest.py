@@ -17,7 +17,7 @@ from sqlalchemy.engine import make_url
 from lza_registry.main import app
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def database_url() -> Iterator[str]:
     maintenance_url = os.environ.get("REGISTRY_TEST_POSTGRES_URL")
     if not maintenance_url:
