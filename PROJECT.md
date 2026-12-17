@@ -201,6 +201,12 @@ execution stays in the terminal as capabilities migrate from the Local GUI. The 
 registry queues only `status.publish`. The worker reuses the publisher with a verified explicit
 target and leaves local workspace files unchanged.
 
+Administrators enroll and revoke workers and assign customer access centrally. The registry
+authenticates each worker separately and derives presence from authenticated communication.
+Dispatch requires a supported operation, an administratively authorized customer and an explicit
+local binding. Worker snapshot intake also requires an active job lease. Direct CLI publication
+continues to use administrator authentication.
+
 Workbench is one of several ways to operate LZA. External changes are routine. Show Workbench
 job outcomes separately from observed AWS resource and pipeline status. An `interrupted` job
 does not establish the outcome of an AWS execution.

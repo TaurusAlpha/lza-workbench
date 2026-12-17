@@ -95,17 +95,20 @@ def _snapshot_conflict_message(detail: str) -> str:
     return f"{guidance} Registry detail: {backend_detail}"
 
 
-def _send_snapshot(url: str, snapshot_json: str, token: SecretStr) -> None:
+def _send_snapshot(url: str, snapshot_json: str, token: SecretStr, *, lease_token: str | None = None) -> None:
     secret = token.get_secret_value()
     if not secret or not secret.isascii() or any(not char.isprintable() or char.isspace() for char in secret):
         raise RegistryAuthenticationError("Registry token is invalid. Check LZA_REGISTRY_TOKEN or the credential file.")
+    headers = {"Authorization": f"Bearer {secret}", "Content-Type": "application/json"}
+    if lease_token is not None:
+        headers["X-Worker-Lease"] = lease_token
     try:
         with httpx2.Client(
             verify=True, follow_redirects=False, timeout=httpx2.Timeout(15.0, connect=5.0)
         ) as client:
             response = client.post(
                 url,
-                headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
+                headers=headers,
                 content=snapshot_json,
             )
     except httpx2.RequestError:
@@ -175,6 +178,12 @@ def send_snapshot(workspace: WorkspaceContext, snapshot: PublicationSnapshot, to
     assert link is not None
     url = f"{str(link.url).rstrip('/')}/api/v1/customers/{link.customer_id}/snapshots"
     _send_snapshot(url, snapshot.model_dump_json(), token)
+
+
+def send_worker_snapshot(
+    url: str, snapshot: PublicationSnapshot, token: SecretStr, lease_token: str
+) -> None:
+    _send_snapshot(url, snapshot.model_dump_json(), token, lease_token=lease_token)
 
 
 def publish_workspace_snapshot(*, dry_run: bool = False) -> str | None:

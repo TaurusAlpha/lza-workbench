@@ -2,6 +2,7 @@ import { Alert, Button, Drawer, Loader, PasswordInput, TextInput } from '@mantin
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { Workers } from './Workers';
 import { CustomerDetail } from './CustomerDetail';
 import { CustomerTable } from './CustomerTable';
 import type { components } from './api.generated';
@@ -162,6 +163,7 @@ export function Registry() {
   const [session, setSession] = useState<{ token: string; client: QueryClient; revision: number }>();
   const [rejected, setRejected] = useState(false);
   const [customer, setCustomer] = useState<Customer>();
+  const [showWorkers, setShowWorkers] = useState(false);
 
   const signIn = useCallback((token: string) => {
     setRejected(false);
@@ -175,6 +177,7 @@ export function Registry() {
     setSession(undefined);
     setCustomer(undefined);
     setRejected(true);
+    setShowWorkers(false);
   }, []);
 
   return (
@@ -182,11 +185,19 @@ export function Registry() {
       <header className="masthead">
         <div className="brand-mark" aria-hidden="true"><i /><i /><i /></div>
         <span>LZA Registry</span>
+        {session && (
+          <>
+            <Button variant="subtle" onClick={() => { setCustomer(undefined); setShowWorkers(false); }}>Customers</Button>
+            <Button variant="subtle" onClick={() => { setCustomer(undefined); setShowWorkers(true); }}>Workers</Button>
+          </>
+        )}
         <a href="/registry/README.md">Registry guide</a>
       </header>
       {session ? (
         <QueryClientProvider key={session.revision} client={session.client}>
-          {customer ? (
+          {showWorkers ? (
+            <Workers token={session.token} onUnauthorized={onUnauthorized} />
+          ) : customer ? (
             <CustomerDetail customer={customer} token={session.token}
               onBack={() => setCustomer(undefined)} onUnauthorized={onUnauthorized} />
           ) : (

@@ -66,7 +66,7 @@ from lza_workbench.interfaces.cli.workspace import (
 from lza_workbench.interfaces.cli.workspace import (
     workspace_init_command as run_cli_workspace_init,
 )
-from lza_workbench.interfaces.worker.config import bind
+from lza_workbench.interfaces.worker.config import bind, register
 from lza_workbench.interfaces.worker.runner import run_worker
 
 app = typer.Typer(
@@ -211,10 +211,18 @@ worker_app = typer.Typer(help="Manage the local publication worker.", no_args_is
 app.add_typer(worker_app, name="worker")
 
 
+@worker_app.command("register")
+def worker_register(registry_url: str) -> None:
+    """Enroll with a single-use token from the registry Workers page."""
+    token = typer.prompt("Enrollment token", hide_input=True)
+    identity = register(registry_url, token)
+    typer.echo(f"Registered worker {identity}.")
+
+
 @worker_app.command("bind")
-def worker_bind(workspace_dir: Path = Path("."), worker_label: str | None = None) -> None:
+def worker_bind(workspace_dir: Path = Path(".")) -> None:
     """Bind the customer from the workspace registry link."""
-    customer_id = bind(workspace_dir, worker_label)
+    customer_id = bind(workspace_dir)
     typer.echo(f"Bound {customer_id} for local status publication.")
 
 

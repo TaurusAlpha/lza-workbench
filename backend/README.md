@@ -22,6 +22,10 @@ From the repository root, run `make up`. The build generates a private `deploy/.
 random local credentials if the file is missing. Use `make down` to stop the stack and retain
 its data.
 
+Phase 0.1 adds migration `0003_workers`. In **Workers**, create a registration, assign customers,
+and revoke or reissue enrollment as needed. Place the registry behind a trusted HTTPS endpoint
+for worker use. See [local setup and enrollment](../workbench/README.md#local-worker).
+
 To run Compose directly from `deploy/`, copy `.env.example` to `.env` if needed and fill in
 `POSTGRES_PASSWORD` and `REGISTRY_ADMIN_TOKEN`. Run `openssl rand -hex 24` separately for each
 value. Keep `.env` private and outside version control.
@@ -37,7 +41,8 @@ ports 8081 and 5433 by default. Set `REGISTRY_PORT` or `POSTGRES_PORT` to change
 The service uses `DATABASE_URL`, which Compose defaults to its local PostgreSQL instance.
 Use a `postgresql+psycopg://` URL and percent-encode reserved characters in the password.
 
-All `/api/v1` routes require the administrator bearer token. The service refuses to start
+Administrator API routes require the administrator bearer token. Worker routes use a single-use
+enrollment token for registration and an individual worker bearer for subsequent calls. The service refuses to start
 if `REGISTRY_ADMIN_TOKEN` is missing or shorter than 24 characters.
 
 To run the API directly with uv, supply `REGISTRY_ADMIN_TOKEN` and a host-reachable

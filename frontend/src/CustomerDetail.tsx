@@ -1,6 +1,7 @@
 import { Alert, Badge, Button, Drawer, Loader, NativeSelect, TextInput } from '@mantine/core';
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { CustomerWorkers } from './Workers';
 import type { FormEvent } from 'react';
 import type { components, operations } from './api.generated';
 import { readRegistry, postRegistry, Unauthorized } from './registryApi';
@@ -219,6 +220,8 @@ export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
         <div><span className="secondary">Home region</span><strong className="identifier">{customer.expected_home_region}</strong></div>
         <div><span className="secondary">Installer stack</span><strong className="identifier">{customer.expected_installer_stack_name}</strong></div>
       </section>
+
+      <CustomerWorkers customerId={customer.id} token={token} onUnauthorized={onUnauthorized} />
 
       {generationsQuery.isPending && <div className="notice" role="status"><Loader size="sm" /> Loading generations…</div>}
       {generationsQuery.isError && !(generationsQuery.error instanceof Unauthorized) && (

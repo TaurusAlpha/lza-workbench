@@ -107,8 +107,8 @@ def test_poll_and_publish(bound, initialized_workspace, scenario):
         body = json.loads(request.content)
         requests.append((action, body))
         if action == "claim":
-            assert body["customer_ids"] == ["sample"]
-            assert body["allowed_job_types"] == ["status.publish"]
+            assert body["local_customer_ids"] == ["sample"]
+            assert body["publish_customer_ids"] == ["sample"]
             stop.set()
             return httpx2.Response(200, json=JOB)
         if scenario == "lost_lease" and len(requests) == 3:
@@ -138,7 +138,7 @@ def test_poll_and_publish(bound, initialized_workspace, scenario):
     if scenario in ("success", "lost_response"):
         assert requests[-1][1]["status"] == "succeeded"
         send.assert_called_once()
-        assert send.call_args.args[0] == URL + "/api/v1/customers/sample/snapshots"
+        assert send.call_args.args[0] == URL + f"/api/v1/worker/jobs/{JOB['job_id']}/snapshot"
         assert json.loads(send.call_args.args[1])["customer_id"] == "sample"
     else:
         send.assert_not_called()
@@ -147,3 +147,44 @@ def test_poll_and_publish(bound, initialized_workspace, scenario):
             assert requests[-1][1]["error_code"] == "AWS_CONTEXT_MISMATCH"
         else:
             assert [action for action, _ in requests] == ["claim", "heartbeat", "heartbeat"]
+
+
+def test_register_uses_https_and_preserves_existing_bindings(bound, monkeypatch):
+    enroll_token = "lze_" + "a" * 43
+    worker_secret = "lzw_" + "b" * 43
+    worker_id = "e" * 32
+
+    def respond(request):
+        assert str(request.url) == f"{URL}/api/v1/worker/enroll"
+        assert "authorization" not in request.headers
+        assert json.loads(request.content) == {"enrollment_token": enroll_token}
+        return httpx2.Response(200, json={"worker_id": worker_id, "credential": worker_secret})
+
+    client = httpx2.Client(transport=httpx2.MockTransport(respond))
+    monkeypatch.setattr(httpx2, "Client", lambda **options: client)
+    with pytest.raises(LzaError):
+        config.register("http://registry.example.test", enroll_token)
+    with pytest.raises(LzaError):
+        config.register("https://other.example.test", enroll_token)
+    assert config.register(URL, enroll_token) == worker_id
+    enrolled = config.load_config()
+    assert enrolled.worker_id == worker_id
+    assert enrolled.customers == bound.customers
+    assert enrolled.credential.get_secret_value() == worker_secret
+    assert enroll_token not in config.config_path().read_text()
+    assert config.config_path().stat().st_mode & 0o777 == 0o600
+
+
+def test_idle_poll_reports_without_bindings():
+    stop = Event()
+
+    def respond(request):
+        payload = json.loads(request.content)
+        assert payload["local_customer_ids"] == payload["publish_customer_ids"] == []
+        assert "worker_id" not in payload
+        stop.set()
+        return httpx2.Response(200, content=b"null")
+
+    cfg = config.WorkerConfig(registry_url=URL)
+    with httpx2.Client(base_url=URL, transport=httpx2.MockTransport(respond)) as client:
+        runner.poll(client, cfg, SecretStr("private"), stop)

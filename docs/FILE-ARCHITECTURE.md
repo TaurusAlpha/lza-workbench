@@ -20,7 +20,7 @@ Engineer machine                                      Central deployment
 | Backend | Local FastAPI in `workbench/src/lza_workbench/interfaces/web/` | Registry FastAPI in `backend/` |
 | Frontend | Bundled HTML, CSS, and JavaScript for the Local GUI | React, TypeScript, and Mantine in `frontend/`. The server serves the bundle and the browser runs it. |
 | AWS access | Uses the engineer's local AWS credentials for operations and observations. | Reads published observations from PostgreSQL. |
-| Auth | Local GUI has no application sign-in. Publishing uses the registry administrator bearer token. | All `/api/v1` routes require the administrator bearer token. |
+| Auth | Local GUI has no application sign-in. Direct publication uses the administrator bearer. Workers use individual credentials. | Administrator routes and scoped worker routes have separate authentication. |
 | Data store | `lza-workspace.yaml`, `.lza/state.json`, and local workspace files | PostgreSQL in the separate `db` container, backed by a named volume |
 | Default host port | Local GUI at `127.0.0.1:8000` | Server at `127.0.0.1:8081`, PostgreSQL at `127.0.0.1:5433` |
 | Start | Run `lza ui` for the Local GUI or invoke a CLI command. | Run `make server-up` at the repository root. |
@@ -219,7 +219,8 @@ backend/src/lza_registry/                                     # Central service 
 ├── models.py                                                 # Customer, generation, job, and snapshot records persisted in PostgreSQL.
 ├── schemas.py                                                # Typed API contracts for registry registration, lookup, and health.
 ├── snapshot_schema.py                                        # Versioned wire contract for snapshots published to the registry.
-└── snapshot_view.py                                          # Project generation status from timestamp-ordered v2 snapshot history.
+├── snapshot_view.py                                          # Project generation status from timestamp-ordered v2 snapshot history.
+└── workers.py                                                # Administrator worker management and scoped worker authentication.
 ```
 <!-- END GENERATED APPLICATION TREE -->
 

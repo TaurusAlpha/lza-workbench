@@ -16,7 +16,7 @@ from lza_workbench.errors import LzaError
 from lza_workbench.interfaces.agent import publication
 from lza_workbench.interfaces.worker.config import CustomerId, JobType, WorkerConfig, load_config
 from lza_workbench.workspace.context import WorkspaceContext, load_workspace_context
-from lza_workbench.workspace.registry_credentials import load_registry_token
+from lza_workbench.workspace.persistence import load_workspace_config
 
 logger = logging.getLogger(__name__)
 HEARTBEAT = 20
@@ -51,8 +51,10 @@ def bound_workspace(config: WorkerConfig, job: Assignment) -> WorkspaceContext:
         or target.installer_stack_name != job.expected_installer_stack_name
     ):
         raise LzaError("Workspace binding mismatch.")
-    if (target.account_id != job.expected_management_account_id
-            or target.region != job.expected_home_region):
+    if (
+        target.account_id != job.expected_management_account_id
+        or target.region != job.expected_home_region
+    ):
         raise publication.AwsContextMismatch("AWS target mismatch.")
     aws = workspace.config.aws
     aws.profile = binding.aws_profile or aws.profile
@@ -73,7 +75,9 @@ def execute(client: httpx2.Client, config: WorkerConfig, token: SecretStr, job: 
         while monotonic() < deadline:
             started = monotonic()
             try:
-                response = client.post(path + action, json={"lease_token": job.lease_token, **fields})
+                response = client.post(
+                    path + action, json={"lease_token": job.lease_token, **fields}
+                )
                 if response.status_code == 200:
                     deadline = started + LEASE
                     if monotonic() >= deadline:
@@ -99,7 +103,10 @@ def execute(client: httpx2.Client, config: WorkerConfig, token: SecretStr, job: 
             snapshot = collection.result()
             # Require a fresh lease immediately before the independent snapshot request.
             report("heartbeat")
-            sending = pool.submit(publication.send_snapshot, workspace, snapshot, token)
+            url = f"{str(config.registry_url).rstrip('/')}/api/v1/worker/jobs/{job.job_id}/snapshot"
+            sending = pool.submit(
+                publication.send_worker_snapshot, url, snapshot, token, job.lease_token
+            )
             while not wait([sending], timeout=HEARTBEAT).done:
                 report("heartbeat")
             sending.result()
@@ -114,23 +121,44 @@ def execute(client: httpx2.Client, config: WorkerConfig, token: SecretStr, job: 
         report("complete", status="succeeded")
 
 
+def ready_customers(config: WorkerConfig) -> list[str]:
+    """Report readable local links with publication enabled, without contacting AWS."""
+    ready = []
+    for customer_id, binding in config.customers.items():
+        if not config.enabled(customer_id):
+            continue
+        try:
+            workspace = load_workspace_config(binding.workspace_dir)
+        except (LzaError, OSError):
+            continue
+        link = workspace.registry
+        if (
+            link
+            and link.customer_id == customer_id
+            and str(link.url) == str(config.registry_url)
+            and workspace.aws.account_id
+        ):
+            ready.append(customer_id)
+    return sorted(ready)
+
+
 def poll(client: httpx2.Client, config: WorkerConfig, token: SecretStr, stop: Event) -> None:
     claim = {
-        "worker_id": config.worker_id,
-        "worker_label": config.worker_label,
         "protocol_version": 1,
         "workbench_version": __version__,
-        "customer_ids": [key for key in config.customers if config.enabled(key)],
-        "allowed_job_types": ["status.publish"],
+        "local_customer_ids": sorted(config.customers),
         "supported_job_types": {"status.publish": 1},
     }
-    if not claim["customer_ids"]:
-        raise LzaError("No customers enabled for status.publish.")
+
     while not stop.is_set():
         try:
-            response = client.post("claim", json=claim)
+            response = client.post(
+                "claim", json={**claim, "publish_customer_ids": ready_customers(config)}
+            )
             if response.status_code in (401, 403):
-                raise LzaError("Registry denied worker access. Check the administrator token.")
+                raise LzaError(
+                    "Registry denied worker access. Check enrollment with the registry administrator."
+                )
             response.raise_for_status()
             if response.content.strip() != b"null":
                 job = Assignment.model_validate_json(response.content)
@@ -145,17 +173,23 @@ def poll(client: httpx2.Client, config: WorkerConfig, token: SecretStr, stop: Ev
 
 def run_worker() -> None:
     config = load_config()
-    token = load_registry_token(next(iter(config.customers.values())).workspace_dir)
+    token = config.credential
+    if config.worker_id is None or token is None:
+        raise LzaError("Run lza worker register before starting the worker.")
     secret = token.get_secret_value()
     if not secret.isascii() or any(not c.isprintable() or c.isspace() for c in secret):
         raise LzaError("Invalid registry token.")
     stop = Event()
-    previous = {sig: signal.signal(sig, lambda *_: stop.set()) for sig in (signal.SIGINT, signal.SIGTERM)}
+    previous = {
+        sig: signal.signal(sig, lambda *_: stop.set()) for sig in (signal.SIGINT, signal.SIGTERM)
+    }
     try:
         with httpx2.Client(
             base_url=f"{str(config.registry_url).rstrip('/')}/api/v1/worker/jobs/",
             headers={"Authorization": f"Bearer {secret}"},
-            verify=True, follow_redirects=False, timeout=httpx2.Timeout(10, connect=5),
+            verify=True,
+            follow_redirects=False,
+            timeout=httpx2.Timeout(10, connect=5),
         ) as client:
             poll(client, config, token, stop)
     finally:

@@ -30,9 +30,9 @@ export async function readRegistry<T>(url: string, token: string, signal: AbortS
   return response.json();
 }
 
-export async function postRegistry<T>(url: string, token: string, body: unknown): Promise<T> {
+export async function postRegistry<T>(url: string, token: string, body?: unknown, method: 'POST' | 'PUT' | 'DELETE' = 'POST'): Promise<T> {
   const response = await fetch(url, {
-    method: 'POST',
+    method,
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',

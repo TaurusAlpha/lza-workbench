@@ -1,24 +1,32 @@
 """Customer publication queue and worker lease protocol."""
 
-from datetime import datetime, timedelta
-from hashlib import sha256
+from datetime import timedelta
 from secrets import compare_digest, token_urlsafe
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from lza_registry.db import RegistrySession
-from lza_registry.models import Customer, Generation, GenerationStatus, Job
+from lza_registry.intake import SnapshotConflictError, accept_snapshot
+from lza_registry.models import Customer, Generation, GenerationStatus, Job, Worker
 from lza_registry.schemas import RegistryId
+from lza_registry.snapshot_schema import SnapshotAccepted, SnapshotIntake
+from lza_registry.workers import (
+    AuthenticatedWorker,
+    JobType,
+    authorized_customers,
+    db_time,
+    token_hash,
+)
 
 router = APIRouter()
 LEASE = timedelta(seconds=60)
-type JobType = Literal["status.publish"]
+worker_router = APIRouter(prefix="/api/v1/worker/jobs")
 type JobIdentifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9._:-]{1,128}$")]
 type Failure = Literal["AWS_CONTEXT_MISMATCH", "INVALID_BINDING", "PUBLICATION_FAILED"]
 ERRORS = {
@@ -50,12 +58,10 @@ class JobView(BaseModel, from_attributes=True):
 
 
 class Claim(BaseModel, extra="forbid"):
-    worker_id: JobIdentifier
-    worker_label: Annotated[str, Field(pattern=r"^[a-zA-Z0-9 ._-]{1,80}$")]
     protocol_version: Literal[1]
     workbench_version: JobIdentifier
-    customer_ids: list[RegistryId]
-    allowed_job_types: list[JobType]
+    local_customer_ids: list[RegistryId]
+    publish_customer_ids: list[RegistryId]
     supported_job_types: dict[JobType, int]
 
 
@@ -81,18 +87,19 @@ class Completion(Lease):
     error_code: Failure | None = None
 
 
-def db_time(session: Session) -> datetime:
-    return session.execute(select(func.clock_timestamp())).scalar_one()
-
-
 def expire_jobs(session: Session) -> None:
     session.execute(
         update(Job)
-        .where(Job.status.in_(("claimed", "running")), Job.lease_expires_at <= func.clock_timestamp())
-        .values(status="interrupted", completed_at=func.clock_timestamp(),
-                error_code="LEASE_EXPIRED", error_summary="Worker lease expired.")
+        .where(
+            Job.status.in_(("claimed", "running")), Job.lease_expires_at <= func.clock_timestamp()
+        )
+        .values(
+            status="interrupted",
+            completed_at=func.clock_timestamp(),
+            error_code="LEASE_EXPIRED",
+            error_summary="Worker lease expired.",
+        )
     )
-    session.commit()
 
 
 def customer_for_jobs(session: Session, customer_id: str) -> Customer:
@@ -110,15 +117,23 @@ def enqueue(customer_id: RegistryId, body: Enqueue, session: RegistrySession) ->
         Generation.customer_id == customer_id, Generation.status == GenerationStatus.ACTIVE
     )
     session.execute(
-        insert(Job).values(
-            id=uuid4().hex, customer_id=customer_id, generation_id=active.scalar_subquery(),
-            job_type=body.job_type, job_class="read_only", status="queued",
+        insert(Job)
+        .values(
+            id=uuid4().hex,
+            customer_id=customer_id,
+            generation_id=active.scalar_subquery(),
+            job_type=body.job_type,
+            job_class="read_only",
+            status="queued",
             idempotency_key=body.idempotency_key,
-        ).on_conflict_do_nothing(index_elements=["customer_id", "idempotency_key"])
+        )
+        .on_conflict_do_nothing(index_elements=["customer_id", "idempotency_key"])
     )
-    job = session.scalars(select(Job).where(
-        Job.customer_id == customer_id, Job.idempotency_key == body.idempotency_key
-    )).one()
+    job = session.scalars(
+        select(Job).where(
+            Job.customer_id == customer_id, Job.idempotency_key == body.idempotency_key
+        )
+    ).one()
     session.commit()
     return job
 
@@ -127,48 +142,70 @@ def enqueue(customer_id: RegistryId, body: Enqueue, session: RegistrySession) ->
 def list_jobs(customer_id: RegistryId, session: RegistrySession) -> list[Job]:
     expire_jobs(session)
     customer_for_jobs(session, customer_id)
-    return list(session.scalars(
-        select(Job).where(Job.customer_id == customer_id).order_by(Job.created_at.desc(), Job.id.desc())
-    ))
+    session.commit()
+    return list(
+        session.scalars(
+            select(Job)
+            .where(Job.customer_id == customer_id)
+            .order_by(Job.created_at.desc(), Job.id.desc())
+        )
+    )
 
 
 @router.get("/jobs/{job_id}", operation_id="getJob", response_model=JobView)
 def get_job(job_id: RegistryId, session: RegistrySession) -> Job:
     expire_jobs(session)
+    session.commit()
     job = session.get(Job, job_id)
     if job is None:
         raise HTTPException(404, "Job not found")
     return job
 
 
-def token_hash(token: str) -> str:
-    return sha256(token.encode()).hexdigest()
-
-
-@router.post("/worker/jobs/claim", operation_id="claimJob")
-def claim(body: Claim, session: RegistrySession) -> Assignment | None:
+@worker_router.post("/claim", operation_id="claimJob")
+def claim(body: Claim, session: RegistrySession, worker: AuthenticatedWorker) -> Assignment | None:
     expire_jobs(session)
-    if body.supported_job_types.get("status.publish") != 1:
+    worker.last_seen_at = db_time(session)
+    worker.protocol_version = body.protocol_version
+    worker.workbench_version = body.workbench_version
+    worker.local_customer_ids = sorted(set(body.local_customer_ids))
+    worker.local_publish_customer_ids = sorted(
+        set(body.publish_customer_ids).intersection(body.local_customer_ids)
+    )
+    worker.supported_job_types = body.supported_job_types
+    eligible = set(authorized_customers(session, worker)).intersection(
+        worker.local_publish_customer_ids
+    )
+    if body.supported_job_types.get("status.publish") != 1 or not eligible:
+        session.commit()
         return None
     job = session.scalar(
         select(Job)
-        .where(Job.status == "queued", Job.customer_id.in_(body.customer_ids),
-               Job.job_type.in_(body.allowed_job_types))
-        .order_by(Job.created_at, Job.id).limit(1).with_for_update(skip_locked=True)
+        .where(
+            Job.status == "queued", Job.customer_id.in_(eligible), Job.job_type == "status.publish"
+        )
+        .order_by(Job.created_at, Job.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
     )
     if job is None:
+        session.commit()
         return None
     customer = customer_for_jobs(session, job.customer_id)
     token = token_urlsafe(32)
     job.lease_token_hash = token_hash(token)
-    job.worker_id = body.worker_id
-    job.worker_label = body.worker_label
+    job.worker_id = worker.id
+    job.worker_label = worker.display_name
     job.status = "claimed"
     job.claimed_at = db_time(session)
     job.lease_expires_at = job.claimed_at + LEASE
     assignment = Assignment(
-        job_id=job.id, customer_id=customer.id, job_type="status.publish",
-        job_class="read_only", job_schema_version=1, lease_token=token,
+        job_id=job.id,
+        customer_id=customer.id,
+        job_type="status.publish",
+        job_class="read_only",
+        job_schema_version=1,
+        lease_token=token,
         lease_expires_at=job.lease_expires_at,
         expected_management_account_id=customer.expected_management_account_id,
         expected_home_region=customer.expected_home_region,
@@ -178,11 +215,13 @@ def claim(body: Claim, session: RegistrySession) -> Assignment | None:
     return assignment
 
 
-def owned_job(session: Session, job_id: str, lease: Lease) -> Job:
+def owned_job(session: Session, job_id: str, lease_token: str, worker: Worker) -> Job:
     job = session.get(Job, job_id, with_for_update=True)
     if job is None:
         raise HTTPException(404, "Job not found")
-    if not compare_digest(job.lease_token_hash or "", token_hash(lease.lease_token)):
+    if job.worker_id != worker.id or job.customer_id not in authorized_customers(session, worker):
+        raise HTTPException(403, "Worker is not authorized for this job")
+    if not compare_digest(job.lease_token_hash or "", token_hash(lease_token)):
         raise HTTPException(409, "INVALID_LEASE")
     if job.status in ("claimed", "running") and (
         job.lease_expires_at is None or job.lease_expires_at <= db_time(session)
@@ -193,13 +232,16 @@ def owned_job(session: Session, job_id: str, lease: Lease) -> Job:
         job.error_summary = "Worker lease expired."
         session.commit()
     if job.status == "interrupted":
-        raise HTTPException(409, "LEASE_EXPIRED")
+        raise HTTPException(409, job.error_code or "LEASE_EXPIRED")
     return job
 
 
-@router.post("/worker/jobs/{job_id}/heartbeat", operation_id="heartbeatJob", response_model=JobView)
-def heartbeat(job_id: RegistryId, body: Lease, session: RegistrySession) -> Job:
-    job = owned_job(session, job_id, body)
+@worker_router.post("/{job_id}/heartbeat", operation_id="heartbeatJob", response_model=JobView)
+def heartbeat(
+    job_id: RegistryId, body: Lease, session: RegistrySession, worker: AuthenticatedWorker
+) -> Job:
+    job = owned_job(session, job_id, body.lease_token, worker)
+    worker.last_seen_at = db_time(session)
     if job.status not in ("claimed", "running"):
         raise HTTPException(409, "INVALID_TRANSITION")
     job.status = "running"
@@ -208,10 +250,14 @@ def heartbeat(job_id: RegistryId, body: Lease, session: RegistrySession) -> Job:
     return job
 
 
-@router.post("/worker/jobs/{job_id}/complete", operation_id="completeJob", response_model=JobView)
-def complete(job_id: RegistryId, body: Completion, session: RegistrySession) -> Job:
-    job = owned_job(session, job_id, body)
+@worker_router.post("/{job_id}/complete", operation_id="completeJob", response_model=JobView)
+def complete(
+    job_id: RegistryId, body: Completion, session: RegistrySession, worker: AuthenticatedWorker
+) -> Job:
+    job = owned_job(session, job_id, body.lease_token, worker)
+    worker.last_seen_at = db_time(session)
     if job.status == body.status and job.error_code == body.error_code:
+        session.commit()
         return job
     if job.status != "running" or (body.status == "failed") != (body.error_code is not None):
         raise HTTPException(409, "INVALID_TRANSITION")
@@ -224,3 +270,24 @@ def complete(job_id: RegistryId, body: Completion, session: RegistrySession) -> 
     job.completed_at = db_time(session)
     session.commit()
     return job
+
+
+@worker_router.post("/{job_id}/snapshot", status_code=201, operation_id="publishWorkerSnapshot")
+def publish_worker_snapshot(
+    job_id: RegistryId,
+    body: SnapshotIntake,
+    session: RegistrySession,
+    worker: AuthenticatedWorker,
+    lease_token: Annotated[JobIdentifier, Header(alias="X-Worker-Lease")],
+) -> SnapshotAccepted:
+    job = owned_job(session, job_id, lease_token, worker)
+    if job.status != "running" or job.job_type != "status.publish":
+        raise HTTPException(409, "INVALID_TRANSITION")
+    worker.last_seen_at = db_time(session)
+    try:
+        snapshot = accept_snapshot(session, job.customer_id, body)
+    except SnapshotConflictError as exc:
+        raise HTTPException(409, detail=f"{exc.code}: {exc.detail}") from None
+    if snapshot is None:
+        raise HTTPException(404, "Customer not found")
+    return SnapshotAccepted(received_at=snapshot.received_at)

@@ -7,7 +7,7 @@ from pydantic import AwareDatetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from lza_registry import jobs, lifecycle
+from lza_registry import jobs, lifecycle, workers
 from lza_registry.auth import require_admin
 from lza_registry.changes import ChangeSeverity, ChangesPage, read_changes_page
 from lza_registry.db import RegistrySession
@@ -32,6 +32,7 @@ router = APIRouter(
 )
 
 router.include_router(jobs.router)
+router.include_router(workers.admin_router)
 
 not_found = {404: {"model": RegistryError}}
 duplicate = {409: {"model": RegistryError}}

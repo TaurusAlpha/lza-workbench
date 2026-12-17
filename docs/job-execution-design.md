@@ -120,16 +120,16 @@ explicitly supplied. If findings clear, that guard permits apply.
   3. **Outbound WebSockets.**
 - **Recommendation & reason:** **Option 1 (HTTPS short-polling with lease + heartbeat).** It matches the existing `httpx2` outbound HTTPS pattern in `interfaces/agent/publication.py`, works behind corporate proxies/NAT without stateful connection management in FastAPI/Uvicorn, and keeps latency under 5 seconds for interactive operations.
 - **Protocol details:**
-  - **Claim & lease:** `POST /api/v1/worker/jobs/claim` sends `worker_id`, `worker_label`, `protocol_version`, `workbench_version`, `customer_ids[]`, `allowed_job_types[]` (read-only and non-destructive mutating jobs only). Server atomically claims the oldest eligible `queued` job (`FOR UPDATE SKIP LOCKED`) and returns `job_id`, `lease_token`, `lease_expires_at` (60s TTL), and job payload.
+  - **Claim & lease:** `POST /api/v1/worker/jobs/claim` sends `protocol_version`, `workbench_version`, `local_customer_ids[]`, `publish_customer_ids[]` and `supported_job_types`. Server atomically claims the oldest eligible `queued` job (`FOR UPDATE SKIP LOCKED`) and returns `job_id`, `lease_token`, `lease_expires_at` (60s TTL), and job payload.
   - **Heartbeat & progress:** `POST /api/v1/worker/jobs/{job_id}/heartbeat` every 20s with `lease_token` and optional `step_name`, `progress_current`, `progress_total`, `message`.
   - **Log streaming:** Append-only `POST /api/v1/worker/jobs/{job_id}/logs` with `lease_token`, `seq` (monotonic int), `stream` (`stdout`/`stderr`/`event`), `chunk` (max 32 KiB/request, 1 MiB/job cap), `timestamp`. Worker redacts secrets/paths before upload; server scrubs again on intake.
   - **Completion:** `POST /api/v1/worker/jobs/{job_id}/complete` with `lease_token`, terminal `status`, `steps[]`, `result_summary`, `plan_record` (for plan jobs), `error_code`, `error_summary`. Idempotent on `(job_id, lease_token)`.
   - **Crash detection:** Server sweeper marks `claimed`/`running` jobs with `lease_expires_at < now()` as `interrupted` and rejects late heartbeats/completions with `409 Conflict` (`LEASE_EXPIRED`). Read-only jobs need no recovery gate. Mutation recovery follows Section 4.
-  - **Identity & auth:** The read-only first slice uses the existing administrator bearer. A
-    worker's self-reported ID and label are informational. Treat first-slice workers as trusted
-    administrator-operated clients since their shared token carries administrator privileges. Scoped worker credentials become
-    mandatory before the first mutating job (Section 6).
-  - **Version compatibility:** `protocol_version: 1` and `supported_job_types: {job_type: schema_version}` sent on claim; server skips jobs whose `job_schema_version` the worker does not support. Dual Pydantic models + contract test follow `docs/registry-contract.md`.
+  - **Identity & auth:** Phase 0.1 derives worker identity from an individual revocable bearer.
+    The initial shared administrator worker credential has been superseded.
+  - **Version compatibility:** Claim includes `protocol_version: 1` and
+    `supported_job_types: {job_type: schema_version}`. The server skips jobs without a matching
+    schema and intersects locally available capabilities with administrative assignments.
 - **Failure modes:**
   - Network blip > 60s during long CloudFormation run: lease expires and server marks `interrupted`; the worker stops initiating side effects when it can no longer establish a valid lease. An AWS request already submitted can continue after lease expiry.
   - Oversized log flood from CodeBuild diagnostics: worker truncates at 1 MiB/job and marks `logs_truncated=true`.
@@ -224,7 +224,7 @@ preconditions. The read-only first slice requires neither mutation gate nor oper
   3. **Store workspace paths on the central server.** (Rejected by settled constraints.)
 - **Recommendation & reason:** **Option 2 (`~/.config/lza-workbench/worker.yaml`, mode `0600`).** Multiple workspaces on disk can link to the same `customer_id`; explicit binding avoids ambiguous directory scans and keeps local paths and AWS profiles strictly off the server (matching `registry-token` permissions in `workspace/registry_credentials.py`).
 - **Mapping & verification:**
-  - `worker.yaml` stores `worker_id`, `worker_label`, `registry_url`, `default_allowed_job_types[]`, and `customers: {customer_id: {workspace_dir, aws_profile?, role_arn?, allowed_job_types?}}`.
+  - `worker.yaml` stores `worker_id`, scoped `credential`, `registry_url`, `default_allowed_job_types[]`, and `customers: {customer_id: {workspace_dir, aws_profile?, role_arn?, allowed_job_types?}}`.
   - Before every AWS-touching job, the worker loads `lza-workspace.yaml`, checks `registry.customer_id == job.customer_id`, checks `aws.account_id == job.expected_management_account_id` and `aws.region == job.expected_home_region`, resolves `AwsExecutionContext`, and calls `verify_customer_aws_context()` (`workspace/target_verification.py`).
   - **Server job payload allowlist:** `job_id`, `customer_id`, `generation_id` (server-internal active generation, optional), `job_type`, `job_schema_version`, `job_class`, `expected_management_account_id`, `expected_home_region`, `expected_installer_stack_name`, `plan_id`, `plan_digest`, `parameters` (allowlisted domain fields only). **Never** AWS profiles, role ARNs, credentials, tokens, or local filesystem paths.
 - **Failure modes:**
@@ -246,13 +246,11 @@ identity. The worker accepts only typed feature inputs and refuses arbitrary com
 credentials, role overrides from payloads, and destructive execution. The engineer explicitly
 enables permitted mutating capabilities locally. Credentials and mappings use restricted local files.
 
-Before the first mutating worker phase, issue revocable per-worker credentials scoped to worker
-identity, permitted customers, job types and worker endpoints. Authenticate identity from the
-credential and intersect its scope with claimed capabilities. Limit progress, results and
-reconciliation evidence to assigned jobs and permissions. Worker credentials confer no administrator
-enqueue or confirmation authority. Use the existing server and credential flow independently of
-SSO or multi-user enrollment. Independent signing or additional authentication services would
-require a demonstrated need and a separate design.
+Phase 0.1 issues revocable credentials scoped to worker identity, assigned customers, and
+`status.publish`. Worker job operations verify identity, current customer authorization and
+lease ownership. Snapshot intake uses a running publication job and the same target validation
+as direct publication. Direct CLI publication and administrator actions use the administrator bearer.
+Later mutation phases must define authorization for each additional operation and its confirmation.
 
 ### 7. Observation Versus Persistence
 
@@ -324,7 +322,8 @@ Classification: **R** = Read-only, **M** = Mutating, **D** = Destructive (termin
 ### 11. The First Slice: Framework + `status.publish`
 
 Phase 0 is implemented. See [worker setup](../workbench/README.md#local-worker).
-All routes below require the registry administrator bearer and use the `/api/v1` prefix.
+Routes below use the `/api/v1` prefix. Customer and job reads and job enqueue use the
+administrator bearer. Worker job routes use the enrolled worker bearer.
 
 | Method and path | Behavior |
 | --- | --- |
@@ -333,6 +332,7 @@ All routes below require the registry administrator bearer and use the `/api/v1`
 | `GET /jobs/{job_id}` | Read current status and server-generated summaries. |
 | `POST /worker/jobs/claim` | Protocol 1, schema 1. Return the oldest eligible unlocked job with its target and lease token, or JSON `null`. |
 | `POST /worker/jobs/{job_id}/heartbeat` | Send `lease_token` immediately to enter `running`, every 20 seconds during work and before snapshot upload. Each renewal grants 60 seconds. |
+| `POST /worker/jobs/{job_id}/snapshot` | Send a v2 snapshot with the `X-Worker-Lease` header for the running job. |
 | `POST /worker/jobs/{job_id}/complete` | Send `lease_token` and `status` of `succeeded` or `failed`. Failures require `error_code` of `INVALID_BINDING`, `AWS_CONTEXT_MISMATCH` or `PUBLICATION_FAILED`. Replaying an identical completion returns the original result. |
 
 Lease ownership uses the token, stored as a hash. Invalid transitions and expired or wrong
@@ -366,16 +366,45 @@ customer-centric intake, lifecycle, history, and cutover behavior is defined in 
 [current contract](registry-contract.md#current-contract). Registry v2 passed automated integration and manual acceptance.
 The read-only worker reuses the CLI publication path.
 
+### Phase 0.1 — Worker registration and management
+
+Phase 0.1 precedes Phase 1 pipeline inspection. Administrators create worker registrations and
+receive a 15-minute, single-use enrollment token. The local engineer redeems it through
+`lza worker register --registry-url`. The registry stores hashes of both token types and returns
+the individual worker credential once. The local secret stays in private `worker.yaml`.
+
+| Method and path under `/api/v1` | Credential and purpose |
+| --- | --- |
+| `GET /workers` | Administrator. List workers and presence. Optional `customer_id` filters by assignment. |
+| `POST /workers` | Administrator. Create registration and issue enrollment token. |
+| `POST /workers/{worker_id}/enrollment` | Administrator. Replace a pending token or issue a token after revocation. |
+| `POST /workers/{worker_id}/revoke` | Administrator. Invalidate credentials and interrupt leased jobs. |
+| `PUT /workers/{worker_id}/customers/{customer_id}` | Administrator. Assign customer. |
+| `DELETE /workers/{worker_id}/customers/{customer_id}` | Administrator. Remove assignment and interrupt that worker's leased jobs for the customer. |
+| `POST /worker/enroll` | Single-use enrollment token. Receive worker identity and credential. |
+
+Polling reports local customer IDs and those with a readable link and enabled publication. The
+registry shows both assigned and locally ready customers. Presence is online for 60 seconds
+after the last successful authenticated poll or job communication. Eligibility combines current
+assignment, reported local readiness and supported schema. The worker verifies the target again
+at execution time. Publication remains queueable while workers are offline or unbound.
+
+Re-enrollment retains the worker ID and customer assignments and clears previous presence.
+Revocation and assignment removal serialize with the worker's job API requests. Already accepted
+snapshots remain valid. See the [operator workflow](../workbench/README.md#local-worker).
+Phase 0.1 manual HTTPS and AWS acceptance remains open in TODO.md.
+
 ### Phase gates
 
 | Phase | Requirements |
 | --- | --- |
-| 0 · Registry v2, then `status.publish` | Registry v2 accepted. Worker automated checks passed with isolated PostgreSQL and mocked AWS. Manual worker acceptance pending. |
+| 0 · Registry v2, then `status.publish` | Registry v2 accepted. Worker automated checks passed with isolated PostgreSQL and mocked AWS. Local worker confirmed by owner. |
+| 0.1 · Worker registration | Enrollment, scoped credentials, presence and assignment implemented. Manual acceptance pending. |
 | 1 · AWS reads | Explicit targets and execution IDs, credential failure reporting, bounded and redacted diagnostics. |
 | 2 · Workspace reads and plans | Side-effect-free previews, opaque binding identity/revision on workspace-dependent plans, and structured discovery findings on uninstall previews. |
-| 3 · First mutation | Scoped worker credentials, authorized confirmation bound to a plan, apply affinity where required, central recovery gate, shared local operation lock and recovery marker, and durable step outcomes, live plan revalidation and post-mutation observation refresh. |
+| 3 · First mutation | Authorized confirmation bound to a plan, apply affinity where required, central recovery gate, shared local operation lock and recovery marker, and durable step outcomes, live plan revalidation and post-mutation observation refresh. |
 | 4 · Installer deployment | Operation-specific CloudFormation recovery and terminal hand-off for the stack deletion/replacement branch. |
 | 5 · Uninstall hand-off and reporting | Reviewed scope and terminal execution, removal of GUI apply as the flow is replaced, and target-bound completion reporting if automatic closure is enabled. |
 
 Optional outbox and CLI operation reporting, log streaming and retention, and SSO/multi-user
-features remain later work. Scoped worker authentication has its own Phase 3 gate.
+features remain later work.

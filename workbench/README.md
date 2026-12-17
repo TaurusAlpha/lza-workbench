@@ -135,7 +135,8 @@ The table lists the flags most useful to remember, not every available option. R
 | `lza init <customer-name>` | Create a new workspace and Workbench metadata. | `--workspace-dir`, `--aws-profile`, `--aws-role-arn`, `--aws-region`, `--lza-version`, `--dry-run`, `--force`, `--skip-aws-check` |
 | `lza import [workspace-dir]` | Adopt an existing LZA configuration and create or repair Workbench metadata. | `--lza-config-dir`, `--customer-name`, `--aws-profile`, `--aws-region`, `--lza-version`, `--installer-stack-name`, `--dry-run`, `--force`, `--repair` |
 | `lza ui` | Start the local Web interface. | `--workspace-dir`, `--host`, `--port`, `--no-browser` |
-| `lza worker bind` | Bind the workspace customer to the local worker. | `--workspace-dir`, `--worker-label` |
+| `lza worker register` | Redeem a worker enrollment token at a hidden prompt. | `--registry-url` |
+| `lza worker bind` | Bind the workspace customer to the local worker. | `--workspace-dir` |
 | `lza worker run` | Poll for status publication jobs. | |
 | `lza registry publish` | Publish a verified workspace status snapshot. | `--dry-run` |
 | `lza status` | Show the overall workspace and deployment status. | — |
@@ -220,41 +221,44 @@ Workbench refuses files with group or other permissions and refuses symbolic lin
 
 ## Local worker
 
-Use a trusted HTTPS registry, including for local worker testing. The default loopback HTTP
-server needs a TLS endpoint for worker use. Configure the workspace link and administrator
-credential above. Authenticate to AWS separately using the workspace profile.
+Use a trusted HTTPS registry with migration `0003_workers`. The default loopback HTTP
+server needs a TLS endpoint for worker use. Configure the workspace registry link and authenticate
+to the matching AWS account externally. Use an AWS profile with observation permissions.
+
+1. In the registry UI, open **Workers**, enter a display name and select **Add worker**.
+2. Run the register command below and paste the enrollment token at the hidden prompt. The token
+   is single use and expires after 15 minutes.
+3. Bind the existing test workspace and start the worker.
+4. In **Workers**, open the worker, choose the customer and select **Assign customer**. Assignment
+   also works while a worker is offline.
+5. On customer detail, confirm the worker is online and has reported an eligible binding. Select
+   **Publish status now** and wait for `succeeded`.
 
 ```sh
-lza worker bind --workspace-dir /absolute/path/to/workspace --worker-label laptop
+lza worker register --registry-url https://registry.example.com
+lza worker bind --workspace-dir /absolute/path/to/workspace
 lza worker run
 ```
 
-Omit `--workspace-dir` inside the workspace. Repeat bind for other customers of the same
-registry. Bind reads the customer ID from the workspace. It creates a private, user-owned
-`~/.config/lza-workbench/worker.yaml` (0600) outside the workspace. Example configuration
+Registration saves the server-issued identity and individual credential with the local bindings
+in user-owned `~/.config/lza-workbench/worker.yaml` (0600). Keep the file outside workspaces and
+Git repositories. Treat it as a secret. If updating from Phase 0, move the old worker file aside
+and bind each workspace again. The previous worker YAML format is unsupported.
 
-```yaml
-worker_id: 82d936bfd40042b8ace68ebc945f3c23
-worker_label: laptop
-registry_url: https://registry.example.com
-default_allowed_job_types: [status.publish]
-customers:
-  example-customer:
-    workspace_dir: /absolute/path/to/workspace
-```
+Omit `--workspace-dir` when inside the workspace. Repeat bind for other customers of the same
+registry. Optional local `aws_profile` and `role_arn` values override workspace settings. Set
+`allowed_job_types: []` on a binding to disable publication. Restart after changing bindings.
+Reported readiness describes the local workspace link and allowed operation. Each job still verifies
+the full target and effective AWS identity.
 
-Optional per-customer `aws_profile` and `role_arn` override workspace settings locally.
-Set `allowed_job_types: []` on a binding to disable it. Review and edit the file locally to
-move a binding. Restart the worker after changes. Use a non-sensitive label. The ID and
-label are informational. Only trusted administrators should operate workers because the shared
-bearer grants full administrator access.
+To replace a credential, select **Revoke worker**, confirm, and select **New enrollment token**.
+Stop the original process, register again against the same registry and restart. Re-enrollment
+preserves the registry worker ID and customer assignments. The local register command preserves
+bindings for that registry. Standalone `lza registry publish` continues to use administrator credentials.
 
-Choose **Publish status now** on customer detail. The worker polls every 3–5 seconds when
-idle and processes one job at a time. It checks the registry URL, customer, account, home
-region and installer stack name, verifies AWS identity and publishes without updating local
-state or templates. Ctrl+C or SIGTERM stops polling after the current job. If a lease expires,
-check snapshot history before requesting a fresh publication. An upload already in flight
-may have succeeded. Direct CLI use remains independent of the worker.
+The worker polls every 3–5 seconds when idle and processes one job at a time. Ctrl+C or SIGTERM
+stops polling after the current job. If a job is interrupted, check snapshot history before
+requesting a fresh publication. An upload already accepted by the registry remains valid.
 
 ## Uninstallation Safety
 

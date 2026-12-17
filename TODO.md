@@ -47,7 +47,7 @@ are identified explicitly in their reference sections.
 ### Registry
 
 - `lza registry publish`
-- `lza worker bind`, `lza worker run`
+- `lza worker register`, `lza worker bind`, `lza worker run`
 
 ## Command Reference and Feature Work
 
@@ -321,8 +321,15 @@ Implemented registry work:
   lease handling and the customer detail action for `status.publish`.
 - [x] Verify the queue against disposable PostgreSQL and exercise worker publication with
   simulated AWS reads, including rejected targets and unchanged workspace state and template.
-- [ ] Complete [manual worker acceptance](docs/job-execution-design.md#11-the-first-slice-framework--statuspublish)
+- [x] Complete [manual worker acceptance](docs/job-execution-design.md#11-the-first-slice-framework--statuspublish)
   against an HTTPS registry and an externally authenticated test workspace.
+
+### Worker registration and management (Phase 0.1)
+
+- [x] Add enrollment, scoped credentials, revocation, presence, customer assignment, and the
+  Workers UI ahead of Phase 1 pipeline inspection.
+- [ ] Manually verify Phase 0.1 over HTTPS with a test workspace, including idle presence, offline
+  assignment, successful publication, revocation and re-enrollment.
 
 ### Planned worker operations
 

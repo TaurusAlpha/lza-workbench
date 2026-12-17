@@ -51,3 +51,20 @@ def client(database_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestC
     monkeypatch.setenv("REGISTRY_ADMIN_TOKEN", token)
     with TestClient(app, headers={"Authorization": f"Bearer {token}"}) as client:
         yield client
+
+
+@pytest.fixture
+def worker_customer(client):
+    key = uuid4().hex
+    response = client.post(
+        "/api/v1/customers",
+        json={
+            "id": key,
+            "display_name": "Worker test",
+            "expected_management_account_id": "123456789012",
+            "expected_home_region": "eu-west-1",
+            "expected_installer_stack_name": "AWSAccelerator-InstallerStack",
+        },
+    )
+    assert response.status_code == 201
+    return key

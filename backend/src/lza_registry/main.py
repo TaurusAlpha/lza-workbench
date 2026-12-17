@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from lza_registry import jobs, workers
 from lza_registry.api import router
 from lza_registry.auth import load_admin_token
 from lza_registry.db import registry_engine
@@ -43,6 +44,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="LZA Registry", lifespan=lifespan)
 app.include_router(router)
+app.include_router(workers.router)
+app.include_router(jobs.worker_router)
 registry_root = Path(os.environ.get("REGISTRY_WEB_ROOT", Path(__file__).resolve().parents[2]))
 web_dist = registry_root.parent / "frontend" / "dist"
 if (web_dist / "assets").is_dir():
@@ -52,9 +55,16 @@ if (web_dist / "assets").is_dir():
 @app.exception_handler(RequestValidationError)
 async def handle_request_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
     operation_id = getattr(request.scope.get("route"), "operation_id", None)
-    if operation_id in {"enqueueJob", "claimJob", "heartbeatJob", "completeJob"}:
+    if operation_id in {
+        "enqueueJob",
+        "claimJob",
+        "heartbeatJob",
+        "completeJob",
+    }:
         return JSONResponse(status_code=422, content={"detail": "Invalid job request"})
-    if operation_id != "publishCustomerSnapshot":
+    if operation_id in {"enrollWorker", "createWorker"}:
+        return JSONResponse(status_code=422, content={"detail": "Invalid worker request"})
+    if operation_id not in {"publishCustomerSnapshot", "publishWorkerSnapshot"}:
         return await request_validation_exception_handler(request, exc)
 
     errors = []

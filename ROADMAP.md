@@ -81,11 +81,12 @@ customer to a local workspace and AWS profile stays in local configuration and i
 to the server.
 
 The existing Local GUI remains during migration. The accepted first slice delivers Registry
-Contract v2 and then the read-only `status.publish` worker. Later phases add live reads, previews,
+Contract v2 and then the read-only `status.publish` worker. Phase 0.1 adds worker registration,
+scoped credentials, presence and assignment before Phase 1 pipeline inspection. Later phases add previews,
 configuration transfers and non-destructive installer operations. Destructive execution stays in
 the engineer's terminal, with the central interface providing reviewed scope and hand-off.
 
-Before enabling worker mutations, require scoped worker credentials, plan-bound confirmation,
+Before enabling worker mutations, extend operation authorization and require plan-bound confirmation,
 mutation recovery and shared workspace operation locking. These requirements precede any move to
 SSO or multi-user operation. The CLI remains usable without the server.
 [Job design and phase gates](docs/job-execution-design.md#phase-gates)

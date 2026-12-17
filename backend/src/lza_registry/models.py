@@ -107,3 +107,29 @@ class Job(Base):
     )
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Worker(Base):
+    __tablename__ = "worker"
+
+    id: Mapped[str] = mapped_column(String(63), primary_key=True)
+    display_name: Mapped[str]
+    enrollment_hash: Mapped[str | None] = mapped_column(unique=True)
+    enrollment_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    credential_hash: Mapped[str | None] = mapped_column(unique=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    workbench_version: Mapped[str | None]
+    protocol_version: Mapped[int | None]
+    supported_job_types: Mapped[dict | None] = mapped_column(JSONB)
+    local_customer_ids: Mapped[list | None] = mapped_column(JSONB)
+    local_publish_customer_ids: Mapped[list | None] = mapped_column(JSONB)
+
+
+class WorkerCustomer(Base):
+    __tablename__ = "worker_customer"
+
+    worker_id: Mapped[str] = mapped_column(ForeignKey("worker.id"), primary_key=True)
+    customer_id: Mapped[str] = mapped_column(
+        ForeignKey("customer.id"), primary_key=True, index=True
+    )

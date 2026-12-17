@@ -6,6 +6,7 @@ import type { components } from './api.generated';
 import { CustomerDetail } from './CustomerDetail';
 
 type Customer = components['schemas']['CustomerResponse'];
+type Worker = components['schemas']['WorkerView'];
 type Generation = components['schemas']['GenerationResponse'];
 
 const customer: Customer = {
@@ -17,11 +18,16 @@ const customer: Customer = {
   created_at: '2026-12-01T10:00:00Z',
 };
 
-function renderDetail(generations: Generation[], job: Partial<components['schemas']['JobView']> | null = null) {
+function renderDetail(
+  generations: Generation[],
+  job: Partial<components['schemas']['JobView']> | null = null,
+  workers: Worker[] = [],
+) {
   const queryClient = new QueryClient();
   queryClient.setQueryDefaults(['customer-generations', customer.id], { staleTime: Infinity });
   queryClient.setQueryData(['customer-generations', customer.id], generations);
   queryClient.setQueryData(['publication', customer.id], job);
+  queryClient.setQueryData(['workers', customer.id], workers);
   return renderToStaticMarkup(
     <MantineProvider>
       <QueryClientProvider client={queryClient}>
@@ -72,4 +78,32 @@ test('shows publication state and safe failure details', () => {
   });
   expect(failed).toContain('AWS_CONTEXT_MISMATCH');
   expect(failed).toContain('Check AWS authentication.');
+});
+
+
+const assignedWorker: Worker = {
+  id: 'test-worker',
+  display_name: 'Test worker',
+  state: 'registered',
+  online: false,
+  last_seen_at: '2026-12-01T10:00:00Z',
+  protocol_version: 1,
+  workbench_version: '0.47.0',
+  supported_job_types: { 'status.publish': 1 },
+  authorized_job_types: ['status.publish'],
+  local_customer_ids: [customer.id],
+  authorized_customer_ids: [customer.id],
+  ready_customer_ids: [customer.id],
+  revoked_at: null,
+};
+
+test('distinguishes an offline ready worker from a worker without an eligible binding', () => {
+  const offline = renderDetail([activeGeneration], null, [assignedWorker]);
+  expect(offline).toContain('Workers with eligible bindings are offline');
+  expect(offline).toContain('Local binding reported');
+  const unbound = renderDetail([activeGeneration], null, [{
+    ...assignedWorker, online: true, ready_customer_ids: [],
+  }]);
+  expect(unbound).toContain('No eligible local binding reported');
+  expect(unbound).toContain('Publish status now');
 });

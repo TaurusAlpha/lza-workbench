@@ -121,3 +121,7 @@ closure use the customer-centric API.
 The [read-only worker](job-execution-design.md#11-the-first-slice-framework--statuspublish)
 uses this same intake. A job records dispatch and completion independently. Lease loss after
 intake cannot roll back a snapshot, and job status alone never changes observations.
+
+Phase 0.1 workers submit the same payload at `POST /api/v1/worker/jobs/{job_id}/snapshot` with
+a worker bearer and an `X-Worker-Lease` header. The registry derives the customer from the running
+publication job and checks worker ownership and current assignment before running v2 intake.
