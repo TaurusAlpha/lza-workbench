@@ -393,6 +393,31 @@ Notes:
   observed change remains a separate fact about what AWS reported. A nearby operation alone does
   not establish who caused a change.
 
+## Frontend Redesign
+
+Design reference: [Frontend Design](docs/frontend-design.md).
+
+### Increment 1 — Application Shell + Overview
+
+- [ ] Review the existing frontend architecture and identify reusable components, routing, state management, and API integrations.
+- [ ] Implement the split-pane application shell with compact header, global navigation, theme switching, and a resizable/collapsible customer sidebar.
+- [ ] Implement URL-based customer and tab selection.
+- [ ] Implement consistent resource status, observation freshness, and collection outcome presentation.
+- [ ] Implement the customer Overview using existing Registry Contract v2 APIs.
+- [ ] Integrate the existing `status.publish` workflow and job polling into Overview.
+- [ ] Preserve existing authentication, customer registration, generation closure, snapshot history, and observed changes functionality.
+- [ ] Perform manual browser acceptance in light and dark themes.
+
+### Subsequent increments
+
+- [ ] Integrate Jobs and History into the customer workspace.
+- [ ] Implement Pipelines with latest-execution-first diagnostics.
+- [ ] Implement Configuration with revision comparison, diffs, validation, and synchronization.
+- [ ] Implement reviewed deployment plans and execution.
+- [ ] Implement Installer management.
+
+Design each subsequent increment before implementation. Follow the existing backend and worker capability boundaries. Do not introduce speculative frontend functionality.
+
 ## Workspace Configuration
 
 Planned work:
