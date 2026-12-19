@@ -1,7 +1,7 @@
 # LZA Registry
 
 The registry is a standalone FastAPI service for registering customers and retaining internal
-installation generations and snapshots. Open [http://127.0.0.1:8081](http://127.0.0.1:8081) for
+installation generations, snapshots, workers, access controls and publication jobs. Open [http://127.0.0.1:8081](http://127.0.0.1:8081) for
 the registry UI.
 Paste `REGISTRY_ADMIN_TOKEN` to sign in. Reloading the page clears the token.
 Interactive API documentation is available at [http://127.0.0.1:8081/docs](http://127.0.0.1:8081/docs).
@@ -55,7 +55,7 @@ uv run alembic upgrade head
 uv run uvicorn lza_registry.main:app --host 127.0.0.1 --port 8081
 ```
 
-## Develop the customer list
+## Develop the Registry frontend
 
 Start the server, then run from `frontend/` with Node.js 22 and npm:
 
@@ -80,9 +80,11 @@ Compose builds the Vite bundle into the `lza-server` image. FastAPI serves the p
 the same origin. When running FastAPI directly from `backend/`, build the bundle first to serve
 the page at `/`.
 
-## Register a customer
+## Administrative customer registration
 
-Create the customer and its first unbound active generation in one request:
+Connected init is the standard onboarding flow. The administrative endpoint remains available and
+creates a customer and its first unbound active generation in one request. Use the
+[acceptance runbook](../docs/phase-0-acceptance.md) for current onboarding and worker checks.
 
 ```sh
 curl --fail-with-body http://127.0.0.1:8081/api/v1/customers \

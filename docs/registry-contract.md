@@ -2,16 +2,21 @@
 
 ## Current contract
 
-The public API identity is `customer_id`. The AWS management account ID is the unique onboarding match key. The backend accepts v2 snapshots at
-`POST /api/v1/customers/{customer_id}/snapshots`. A snapshot has integer `schema_version: 2`,
-the same `customer_id`, and no generation or installation ID. Workbench verifies the AWS account
-and region before collection and sends the administrator token as a bearer credential. Workbench
-requires HTTPS for non-loopback registry URLs. `--dry-run` prints JSON locally.
+The public API identity is `customer_id`. The unique onboarding match key is the AWS management
+account ID. Both publication paths accept `schema_version: 2` and `customer_id`. Generation assignment
+is resolved at intake. Workbench verifies account and region before collecting.
+
+- Direct CLI publication posts to `/api/v1/customers/{customer_id}/snapshots` with the administrator
+  bearer. It requires HTTPS except on loopback. `--dry-run` prints JSON locally.
+- A worker posts to `/api/v1/worker/jobs/{job_id}/snapshot` over HTTPS with its worker bearer
+  and the `X-Worker-Lease` header. The server checks a running job, lease ownership and the
+  worker's current customer access.
 
 | HTTP response | Meaning |
 | --- | --- |
 | `201 Created` | The backend committed a snapshot and returned its `received_at` timestamp. |
-| `401 Unauthorized` | The administrator bearer token is missing or invalid. |
+| `401 Unauthorized` | The bearer required by the selected intake path is missing or invalid. |
+| `403 Forbidden` | The worker lacks access to the job or customer. |
 | `404 Not Found` | The customer in the URL does not exist. |
 | `409 Conflict` | Customer or target identity differs, the observation is stale or ambiguous, or the stack belongs to another or closed generation. |
 | `422 Unprocessable Entity` | Request validation failed, including an unsupported schema version or unknown snapshot fields. |
@@ -32,13 +37,13 @@ The backend accepts only schema version 2. Versions are explicit so a future con
 be deliberate; obsolete snapshot versions and stored formats are not supported.
 
 Workbench captures `collection_started_at` after AWS account and region verification and before
-the first resource read. It posts to the customer snapshot endpoint and includes the backend's
-conflict code and recovery guidance in publication errors.
+the first resource read. Snapshot intake uses the same validation on either path.
 
 ## Customer and generation lifecycle
 
-Customer registration records the canonical account, region, and installer stack name and opens
-the first unbound `ACTIVE` generation in one transaction. Generation IDs are server-generated.
+Administrative registration opens an unbound `ACTIVE` generation. Connected onboarding of
+an unknown account opens an active generation bound to the verified live installer ARN. Both
+record the canonical account, region and installer name in the same transaction. Generation IDs are server-generated.
 There is at most one active generation per customer, enforced by a PostgreSQL partial unique
 index. Generations retain stack binding and lifecycle history; target expectations belong to the
 customer.
@@ -64,8 +69,8 @@ the complete request.
 
 ## Target and live evidence validation
 
-The URL and body customer IDs must agree. Account, region, and installer stack name must match the
-registered customer target. An `OBSERVED` installer stack requires a stack ID whose ARN matches
+The customer resolved from the URL or the worker job must match the body customer ID.
+Account, region and installer stack name must match the registered target. An `OBSERVED` installer stack requires a stack ID whose ARN matches
 that account, region, and name, plus a timestamped live observation. Non-observed outcomes do not
 provide lifecycle identity.
 
@@ -114,7 +119,7 @@ upgrade or backfill for databases created from earlier revisions.
 Existing development databases may be recreated by the owner when needed. This implementation
 does not reset or modify any existing database.
 
-## Workbench and frontend cutover
+## Workbench, frontend and onboarding
 
 The Workbench workspace link contains only the registry URL and `customer_id`. The publisher
 projects the v2 snapshot and posts to `POST /api/v1/customers/{customer_id}/snapshots`. The frontend
@@ -124,8 +129,11 @@ closure use the customer-centric API.
 
 The [read-only worker](job-execution-design.md#11-the-first-slice-framework--statuspublish)
 uses this same intake. A job records dispatch and completion independently. Lease loss after
-intake cannot roll back a snapshot, and job status alone never changes observations.
+intake cannot roll back a snapshot. The current backend accepts a worker's success report without
+requiring a linked snapshot receipt.
 
-Phase 0.1 workers submit the same payload at `POST /api/v1/worker/jobs/{job_id}/snapshot` with
-a worker bearer and an `X-Worker-Lease` header. The registry derives the customer from the running
-publication job and checks worker ownership and current assignment before running v2 intake.
+Connected init uses `POST /api/v1/worker/onboard`. The Registry trusts the enrolled worker's local
+AWS verification. For a known account, onboarding checks region, installer name, active stack ARN
+and access blocks. Onboarding stops when that account has no active generation. Snapshot intake
+retains the separate successor-generation behavior above. See the
+[job execution design](job-execution-design.md#phase-02--aws-native-customer-onboarding).

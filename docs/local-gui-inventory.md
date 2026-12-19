@@ -1,5 +1,9 @@
 # Local GUI migration inventory
 
+> This inventory records the existing Local GUI and its migration risks. The central frontend now
+> provides customer navigation, worker management and status publication. Connected init is a local
+> CLI workflow. Follow the [current phase order](job-execution-design.md#phase-gates).
+
 The central registry provides customer identity, internal generation lifecycle, snapshot intake,
 generation status, and observed changes. Its snapshots contain installer stack identity/status,
 configured and deployed versions, repository type/location, and both pipelines’ latest execution
@@ -62,7 +66,7 @@ The registry covers stack/version and pipeline headlines. The rest needs local j
 
 `GET /api/status/config` → `get_config_status_workflow` supplies `ConfigurationStatusResult` from workspace settings/state, files and Git, plus live AWS observations when available. The cards show the configuration directory, YAML count, and template origin/drift. Other cards cover S3 bucket/archive, CodeCommit branch/clone, CodeConnection or Git target details, local branch/HEAD/remote/dirty state, sync summary and ahead/behind or digests, last push/pull and recorded execution/ETag, and the configuration pipeline. Recommendations appear above the cards. Git sync compares local tracking refs without fetching. The UI duplicates CodeCommit name/branch and renders missing S3 versioning/encryption values as Disabled. The central snapshot covers repository identity and pipeline headline, with a new local job for the rest.
 
-- **Pull** (`POST /api/config/pull/prepare` → `prepare_config_pull`; `POST /api/config/pull/apply` → `apply_config_pull`): preview resolves the destination and assesses local overwrite/stash risk. Apply downloads/extracts S3 or clones/initializes/syncs Git, can change Git settings and working files, and records the transfer. CodeConnection pull needs an existing local Git checkout with a remote.
+- **Pull** (`POST /api/config/pull/prepare` → `prepare_config_pull`; `POST /api/config/pull/apply` → `apply_config_pull`): preview resolves the destination and assesses local overwrite/stash risk. Apply downloads/extracts S3 or clones/initializes/syncs Git, can change Git settings and working files, and records the transfer. CodeConnection pull uses the existing Git remote or a configured repository URL for a new checkout.
 - **Push** (`POST /api/config/push/prepare` → `prepare_config_push`; `POST /api/config/push/apply` → `apply_config_push`): preview checks local prerequisites and warns about overwriting unverified remote S3 state for an imported workspace. Apply packages/uploads S3 or pushes a clean, committed Git branch, then records the transfer. Git push can set a remote or CodeCommit helper. Both transfers need AWS for S3/CodeCommit or Git credentials for other Git providers.
 - **Deploy** uses Push preview, then `POST /api/config/deploy` → `deploy_configuration_workflow(watch=False)`. After Push, the workflow starts the AWS pipeline if enabled in workspace settings. Success offers a monitor link pinned to the returned execution ID. A start failure can follow a completed push. HTTP exposes the error text without the feature’s structured partial result.
 

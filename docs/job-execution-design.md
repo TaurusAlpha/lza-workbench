@@ -5,7 +5,7 @@ frontend (`frontend/`) and executing them on an engineer's machine via a local W
 (`lza worker`). Phase 0 implements customer-centric dispatch and execution of `status.publish`.
 Other jobs, steps, plans, progress messages, log streaming and scoped credentials remain future work.
 
-- **Customer-centric model:** A customer has at most one `ACTIVE` LZA installation (an internal generation with a server-generated ID that is never typed by users). `lza-workspace.yaml`, the UI, and the API paths address `customer_id`. Target expectations (`expected_management_account_id`, `expected_home_region`, `expected_installer_stack_name`) belong to the customer; a different account or region means a different customer.
+- **Customer-centric model:** A customer has at most one `ACTIVE` LZA installation (an internal generation with a server-generated ID that is never typed by users). `lza-workspace.yaml`, the UI, and the API paths address `customer_id`. Target expectations (`expected_management_account_id`, `expected_home_region`, `expected_installer_stack_name`) belong to the customer; the management account is unique. A different region or installer name for the same account is a target conflict.
 - **Generation lifecycle:** Registration opens the first generation. Explicit administrator
   action closes the reviewed generation. Eligible live evidence of a new stack opens a successor
   when no active generation exists. Confirmed terminal uninstall reporting is a later closure path.
@@ -106,7 +106,7 @@ explicitly supplied. If findings clear, that guard permits apply.
   - Step fields: `step_name`, `step_order`, `status`, `started_at`, `finished_at`, `output_summary`, `error_code`, `error_message`.
 - **Idempotency & retry:**
   - Enqueue accepts client `idempotency_key` enforced via unique index on `(customer_id, idempotency_key)`.
-  - Read-only jobs retry by creating a new job (`retry_of_job_id`).
+  - Read-only jobs retry by creating a new job with a new idempotency key. The current queue has no retry-parent field.
   - Mutating jobs **never** implicitly repeat completed steps. A `partially_completed` `config.deploy` allows an explicit follow-up `pipeline.start` only after Section 4 recovery checks; an interrupted mutation requires reconciliation before a fresh plan can be reviewed and a new apply authorized.
 - **Failure modes:**
   - Worker crashes mid-step: lease expires, job becomes `interrupted`, an unconfirmed step stays unresolved and holds the mutation gate.
@@ -226,7 +226,10 @@ preconditions. The read-only first slice requires neither mutation gate nor oper
 - **Mapping & verification:**
   - `worker.yaml` stores `worker_id`, scoped `credential`, `registry_url`, `default_allowed_job_types[]`, and `customers: {customer_id: {workspace_dir, aws_profile?, role_arn?, allowed_job_types?}}`.
   - Before every AWS-touching job, the worker loads `lza-workspace.yaml`, checks `registry.customer_id == job.customer_id`, checks `aws.account_id == job.expected_management_account_id` and `aws.region == job.expected_home_region`, resolves `AwsExecutionContext`, and calls `verify_customer_aws_context()` (`workspace/target_verification.py`).
-  - **Server job payload allowlist:** `job_id`, `customer_id`, `generation_id` (server-internal active generation, optional), `job_type`, `job_schema_version`, `job_class`, `expected_management_account_id`, `expected_home_region`, `expected_installer_stack_name`, `plan_id`, `plan_digest`, `parameters` (allowlisted domain fields only). **Never** AWS profiles, role ARNs, credentials, tokens, or local filesystem paths.
+  - **Current assignment:** Job and customer IDs, operation and schema, lease token and expiry,
+    and expected account, region and installer name. AWS profiles, role ARNs, AWS credentials
+    and local filesystem paths stay off the wire. Future plan fields require their own
+    operation-specific schema.
 - **Failure modes:**
   - Unbound `customer_id`: worker only claims `customer_ids` present in `worker.yaml`, so unmapped customers stay `queued` until a bound worker polls (or surface "no eligible worker online").
   - Wrong AWS SSO session active locally: `verify_customer_aws_context()` fails immediately before any AWS read/write; job fails with `AWS_CONTEXT_MISMATCH`.
@@ -239,14 +242,14 @@ locally enabled scope, a compromised server can request an allowed operation and
 confirmation metadata. A Workbench-computed digest proves that re-derived plan inputs and effects
 match the reviewed plan record. The digest provides no proof of who reviewed or authorized it.
 
-The worker defaults to `status.publish`. It checks the configured registry origin, locally enabled
+Through Phase 0.2, the worker supports only `status.publish`. It checks the configured registry origin, locally enabled
 customer and operation, payload schema, binding when applicable, and local target against the
 request. AWS-backed actions verify the effective account and region and check relevant resource
 identity. The worker accepts only typed feature inputs and refuses arbitrary commands, paths,
 credentials, role overrides from payloads, and destructive execution. The engineer explicitly
 enables permitted mutating capabilities locally. Credentials and mappings use restricted local files.
 
-Phase 0.1 issues revocable credentials scoped to worker identity, assigned customers, and
+Current worker credentials are revocable and scoped to worker identity, authorized customers, and
 `status.publish`. Worker job operations verify identity, current customer authorization and
 lease ownership. Snapshot intake uses a running publication job and the same target validation
 as direct publication. Direct CLI publication and administrator actions use the administrator bearer.
@@ -266,7 +269,10 @@ Later mutation phases must define authorization for each additional operation an
 - **Failure modes:**
   - `.lza/state.json` write fails after AWS mutation succeeds: worker marks job `partially_completed` / `succeeded_with_warning` and reports the local persistence error without hiding the AWS execution ID.
 
-### 8. What the Server May Store from Jobs
+### 8. Future Job Storage and Retention
+
+The current queue stores lifecycle and lease metadata with fixed summary/error text. The step, plan,
+log and retention proposals below are future design.
 
 - **Options:**
   1. **Store full unredacted CLI/worker stdout, raw exceptions, and full local configs.**
@@ -338,26 +344,17 @@ administrator bearer. Worker job routes use the enrolled worker bearer.
 Lease ownership uses the token, stored as a hash. Invalid transitions and expired or wrong
 leases return 409. Queue reads, enqueue and claim sweep expired jobs. Heartbeat and completion
 check expiry under the job row lock. Interrupted jobs require a new request. Polling job detail
-every three seconds can skip brief intermediate states. Success means snapshot intake accepted
-the payload. Individual resource outcomes still follow Registry Contract v2.
+every three seconds can skip brief intermediate states. Workbench reports success after a successful
+upload response. The backend currently records that report separately from snapshot intake.
+Confirm the snapshot in history when verifying publication. Resource outcomes follow Registry
+Contract v2. See the [checkpoint](phase-0.2-checkpoint.md) for receipt linkage and generation scope.
 
 
-- **Scope:** Minimal customer-centric job queue/lease/completion framework plus one read-only job type: `status.publish` ("publish status now"), after the registry contract migration to customer-centric URLs (Section 12).
-- **Options:**
-  1. **Build full log streaming, `job_plans`, outbox, and multi-step UI in slice 1.**
-  2. **Build only `jobs` table + claim/heartbeat/complete endpoints + `lza worker run` + `status.publish` reusing `interfaces/agent/publication.py` + `"Publish status now"` button & polling in frontend.**
-- **Recommendation & reason:** **Option 2.** It proves the end-to-end outbound worker loop, local `worker.yaml` `customer_id` mapping, `verify_customer_aws_context()` guard, lease expiry, and Risk 4 read-only reuse with minimal surface area.
-- **Concrete components:**
-  - **Backend (`backend/`):** `jobs` table (`id`, `customer_id`, `generation_id` nullable internal FK, `job_type`, `job_class`, `status`, `idempotency_key` unique on `(customer_id, idempotency_key)`, `lease_token`, `lease_expires_at`, `worker_id`, `worker_label`, `error_code`, `error_summary`, `result_summary`, `created_at`, `claimed_at`, `completed_at`); endpoints `POST /api/v1/customers/{customer_id}/jobs`, `GET /api/v1/customers/{customer_id}/jobs`, `GET /api/v1/jobs/{job_id}`, `POST /api/v1/worker/jobs/claim`, `POST /api/v1/worker/jobs/{job_id}/heartbeat`, `POST /api/v1/worker/jobs/{job_id}/complete`; background/request-time lease-expiry check transitioning expired jobs to `interrupted`.
-  - **Workbench (`workbench/`):** `interfaces/worker/` (`lza worker bind`, `lza worker run`), `~/.config/lza-workbench/worker.yaml` (`0600`, mapping `customer_id -> workspace_dir`), default `allowed_job_types: ["status.publish"]`, `status.publish` handler reusing the existing explicit-target `interfaces/agent/publication.py` path after `verify_customer_aws_context()`, then reporting job completion.
-  - **Frontend (`frontend/`):** Regenerated API types (`npm run generate:api`), `"Publish status now"` button on the customer detail view, live polling of `GET /api/v1/jobs/{job_id}` until terminal state, refreshing the customer view on `succeeded`.
-- **Acceptance criteria (checkable by eye against the running system):**
-  1. **Happy path:** Click `"Publish status now"` with `lza worker run` active -> job transitions `queued -> claimed -> running -> succeeded`, customer `observed_at` updates, and new snapshot appears.
-  2. **Deferred worker:** Click `"Publish status now"` with worker stopped -> job stays `queued` in UI; start `lza worker run` -> worker claims and completes it.
-  3. **Account/region mismatch:** Select a profile in a different account or change the workspace home region -> job fails with `AWS_CONTEXT_MISMATCH`, UI shows sanitized error, and no snapshot is published.
-  4. **Worker crash / lease expiry:** Force-stop the worker mid-job without graceful shutdown -> after 60s lease TTL, server shows job `interrupted`. If intake already committed, the snapshot remains valid independently of job completion.
-  5. **Disallowed job type:** Enqueue any job type other than `status.publish` -> worker does not claim/execute it (or rejects with `JOB_TYPE_NOT_ALLOWED`).
-  6. **Zero incidental local writes (Risk 4):** Compare mtime/contents of `.lza/state.json` and `AWSAccelerator-InstallerStack.template` before and after `status.publish` -> unchanged.
+The scoped Workbench worker reuses explicit-target collection, with workspace persistence
+disabled. Only `status.publish` passes enqueue validation. The queue expires leases at request
+time. The browser can enqueue while no eligible worker is online. See the
+[acceptance runbook](phase-0-acceptance.md) for success, deferred execution, mismatch, expiry,
+unsupported operations and workspace integrity.
 
 ### 12. Registry Contract v2 Cutover
 
@@ -406,7 +403,7 @@ The backend trusts the authenticated worker's AWS assertion. It has no AWS crede
 After download validation and local destination reservation, the worker finalizes onboarding. The
 management account unique constraint and transactional insert make concurrent registrations converge
 on one internal customer ID. The Registry checks the registered region, installer name and active
-stack identity. It rejects closed or conflicting targets. New records use the management account
+stack identity. It rejects conflicting targets, installers from a closed generation, and existing customers without an active generation. New records use the management account
 as the initial display name. Local aliases are independent.
 
 Finalization grants `status.publish` access automatically. An administrator can block a worker and

@@ -249,16 +249,8 @@ Show detailed configuration repository status, remote source existence/accessibi
 
 ## Web Interface
 
-The local Web GUI is the primary planned interactive interface.
-
-Note: new Web GUI capabilities are on hold pending the "Unified Web Interface and Local Job
-Execution" direction in ROADMAP.md. Fix defects and keep existing behavior; do not start new
-Web-only features without discussion.
-
-Planned work:
-
-- [ ] Add a Web action that shows the installer plan, obtains explicit confirmation, and then
-  deploys or updates the installer CloudFormation stack using the existing deployment workflow.
+The central Registry frontend is the cross-customer interface. Maintain the existing Local GUI
+during migration. Central installer deployment belongs to the gated worker design in Phase 4.
 
 Future work:
 
@@ -329,14 +321,21 @@ Implemented registry work:
 - [x] Add enrollment, scoped credentials, revocation, presence, customer assignment, and the
   Workers UI ahead of Phase 1 pipeline inspection.
 - [ ] Manually verify Phase 0.1 over HTTPS with a test workspace, including idle presence, offline
-  assignment, successful publication, revocation and re-enrollment.
+  access controls, successful publication, revocation and re-enrollment. Use the
+  [current acceptance runbook](docs/phase-0-acceptance.md).
 
 ### AWS-native customer onboarding (Phase 0.2)
 
 - [x] Adopt existing deployments with connected init, match customers by management account,
   download configuration read-only and authorize the worker automatically.
 - [ ] Verify Phase 0.2 over HTTPS using two independent engineer workspaces and AWS profiles.
-  Verify publication, access blocking and the deployed repository types used in practice.
+  Verify publication, access blocking and the deployed repository types used in practice. See the
+  [acceptance runbook](docs/phase-0-acceptance.md).
+
+### Architecture checkpoint and separate greenfield cleanup
+
+- [ ] Review open lifecycle and authorization decisions and approve the cleanup scope before
+  changing code or schema. See the [Phase 0.2 checkpoint](docs/phase-0.2-checkpoint.md).
 
 ### Planned worker operations
 

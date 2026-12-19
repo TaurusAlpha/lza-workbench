@@ -17,9 +17,14 @@ This document records agreed UX and UI decisions. Detailed screen design evolves
 
 ## Navigation and layout
 
-The application header contains the product name, Customers, Changes, and Jobs when supported by existing functionality, a theme switcher, and an Administrator/API connection status slot. Workers is a future section, not an empty placeholder.
+Increment 1.1 ships functional Customers and Workers navigation and a theme switcher. Changes,
+Jobs and an Administrator/API connection indicator can be added when their scopes are agreed.
+Workers manages enrollment, availability and administrative access overrides. Connected init is
+the normal route to customer registration and worker association.
 
-The customer workspace contains a searchable, resizable and collapsible sidebar (default width approximately 300px) and a detail pane. Use the existing customer identifier in URL-based navigation, e.g. `/customers/:customer_id/overview`. Preserve existing routing conventions where practical and support deep links and browser navigation.
+The customer workspace contains a searchable, resizable and collapsible sidebar (default width approximately 300px) and a detail pane. Current root-hosted hashes are `/#/customers`, `/#/customers/{customer_id}` and `/#/workers`.
+Increment 1.2 extends customer routes for tabs and preserves deep links and browser navigation.
+Clean pathname routing remains a separate hosting decision.
 
 | Customer tab | Purpose |
 |---|---|
@@ -43,6 +48,8 @@ Only expose functional destinations. Keep generation identifiers internal except
 - Preserve administrator-token authentication and existing customer selection, registration and generation management functionality.
 
 ### Overview
+
+Increment 1.2 is planned. The current shell hosts the existing customer detail and history controls.
 
 - Customer header: customer identity, installation availability, management account, home region and latest snapshot receipt time, where available.
 - Resource summary: configured and deployed LZA versions, installer stack, installer pipeline and configuration pipeline. Show version mismatch without calling it configuration drift.

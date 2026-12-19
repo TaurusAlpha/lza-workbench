@@ -6,10 +6,11 @@ LZA Workbench is a local, workspace-based application for AWS Landing Zone Accel
 
 It assists with creating and managing customer-specific LZA workspaces and automates common LZA configuration, deployment, validation, and troubleshooting workflows.
 
-LZA Workbench provides a CLI, a local Web GUI, and a local agent interface. The Web GUI is becoming
-the primary interactive interface, while the CLI remains supported for automation, debugging, SSH,
-and advanced use. The agent publishes deployment observations to a separate company service over
-outbound HTTPS. AWS operations and AWS credential resolution remain local to Workbench.
+LZA Workbench provides a standalone CLI, a Local GUI and an outbound local worker. The central
+Registry frontend is the primary interactive interface for cross-customer visibility and supported
+job requests. The Local GUI remains available for existing workspace workflows during migration.
+The CLI supports local operations, automation, SSH and recovery independently of the Registry.
+AWS operations and AWS credential resolution remain local to Workbench.
 
 The project is initially a personal engineering productivity tool, but its structure should remain suitable for wider use.
 
@@ -74,10 +75,10 @@ It remains a single human-readable document (`WorkspaceConfig`) with separated l
 ### Runtime State
 
 `.lza/state.json` stores local operational information discovered or produced during command execution.
-The central service stores customer target metadata, installation generations, and published AWS
-observations.
-`lza-workspace.yaml` remains the declarative source of truth for the local workspace, and customer-owned
-configuration stays in the customer's repository or bucket.
+The Registry owns customer targets, installation generations, published observations, worker
+enrollment and presence, customer access policy and job records. AWS and the configured repository
+or bucket are authoritative for deployed resources and remote configuration. Working copies and
+synchronization baselines stay on each engineer's machine.
 
 The local state document's `workspace`, `installer`, `configuration`, `pipelines`, and `uninstall` sections are feature-owned
 models that distinguish between:
@@ -91,9 +92,9 @@ models that distinguish between:
 
 Runtime state must not duplicate declarative configuration already stored in `lza-workspace.yaml` unless specifically required for operational efficiency and state reconciliation. Engineer caller identity is an execution-time concern (`AwsExecutionContext`) and is not persisted as customer state.
 
-During active development, backward compatibility across workspace schema changes is not
-guaranteed and automatic schema migration is not supported. Re-import the workspace when metadata
-must be regenerated for the current schema.
+Greenfield development requires no compatibility layer or transitional backfill unless the owner
+approves one. Recover local metadata with the explicit import or repair flow. Preserve working
+configuration files and obtain owner approval before replacing any existing database.
 
 ## Core Architecture
 
@@ -190,9 +191,10 @@ from local workspace readiness and are validated by the feature actions that req
 
 ## Interface Design Principles
 
-The Web GUI is the primary planned interactive interface. The CLI remains a supported interface
-for automation, debugging, SSH, and advanced use. Both should expose meaningful LZA actions rather
-than low-level AWS resource operations directly.
+The central frontend is customer-centric. The shipped application shell supports hash-based
+customer and Workers links, customer search, sidebar resizing and collapse, and light and dark
+themes. Customer tabs and the active-evidence Overview follow in Increment 1.2. Expose meaningful
+LZA actions and preserve separate history, resource evidence and job outcomes.
 
 The central interface uses an outbound local worker over HTTPS. The server stores
 observations and coordinates jobs. AWS authentication, workspace bindings and execution remain on
@@ -201,28 +203,38 @@ execution stays in the terminal as capabilities migrate from the Local GUI. The 
 registry queues only `status.publish`. The worker reuses the publisher with a verified explicit
 target and leaves local workspace files unchanged.
 
-Administrators enroll and revoke workers and assign customer access centrally. The registry
-authenticates each worker separately and derives presence from authenticated communication.
-Dispatch requires a supported operation, an administratively authorized customer and an explicit
-local binding. Worker snapshot intake also requires an active job lease. Direct CLI publication
-continues to use administrator authentication.
+Administrators enroll and revoke workers and may explicitly allow, block or restore customer access.
+Separate worker credentials identify each executor. The Registry derives presence from authenticated
+communication. Dispatch requires current customer access, an enabled local binding and a supported
+job schema. Worker intake additionally checks lease ownership. Direct CLI publication uses the
+administrator bearer and requires the Registry only for upload. Dry-run collection is local.
 
 Connected `lza init` adopts existing deployments using read-only AWS discovery and the configured
 configuration repository. Match customers by unique management account ID and verify region, installer
 name and stack ARN. Keep the internal customer ID stable across local aliases and independently
 authenticated workspaces. The Registry trusts registered workers' local AWS identity assertions.
-Completed onboarding grants worker access unless an administrator has blocked it. Paths, AWS
-authentication settings and configuration contents stay local. Standalone init remains independent.
+Completed onboarding grants worker access unless an administrator has blocked it. One worker binds
+one local workspace per customer. Separate engineers use their own workspaces and AWS contexts.
+
+Connected init stages the installer settings, configuration download and sync baseline locally in a
+new destination. It performs AWS and repository reads. It finalizes Registry authorization before
+installing the staged directory, then saves the local binding. A finalization followed by local failure
+can leave a customer/access record without local readiness. Retry to match that record, or complete
+the local bind if the workspace was installed. Review a destination left by forced interruption before
+retrying. A known customer without an active generation needs lifecycle review before connected init
+can proceed under the current contract.
 
 Workbench is one of several ways to operate LZA. External changes are routine. Show Workbench
 job outcomes separately from observed AWS resource and pipeline status. An `interrupted` job
 does not establish the outcome of an AWS execution.
 
-Reviewed plans have no fixed TTL. Immediately before mutation, verify the target identity,
+The following are requirements for future dispatched mutations. Reviewed plans have no fixed TTL. Immediately before mutation, verify the target identity,
 operation-specific revisions and live preconditions. A Git revision alone is insufficient.
 Worker leases expire independently and must be valid for worker execution. After failed,
 interrupted or partially completed mutations, refresh affected observations. Keep recovery
-gates in place until reconciliation establishes that conflicting operations are safe.
+gates in place until reconciliation establishes that conflicting operations are safe. Phase 3 also
+requires a shared cross-process local operation lock and durable recovery marker. The current
+read-only worker neither acquires that mutation gate nor provides a reconciliation workflow.
 
 General principles:
 

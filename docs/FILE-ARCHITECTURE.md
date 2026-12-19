@@ -16,7 +16,7 @@ Engineer machine                                      Central deployment
 
 | | Workbench | Central server |
 | --- | --- | --- |
-| Purpose | Set up and operate the active LZA workspace. Publish observations on demand. | Register customers, retain installation generations, and display published observations. |
+| Purpose | Set up and operate the active LZA workspace. Publish observations on demand. | Register customers, retain generations and observations, manage worker access and dispatch jobs. |
 | Backend | Local FastAPI in `workbench/src/lza_workbench/interfaces/web/` | Registry FastAPI in `backend/` |
 | Frontend | Bundled HTML, CSS, and JavaScript for the Local GUI | React, TypeScript, and Mantine in `frontend/`. The server serves the bundle and the browser runs it. |
 | AWS access | Uses the engineer's local AWS credentials for operations and observations. | Reads published observations from PostgreSQL. |
@@ -30,7 +30,7 @@ Engineer machine                                      Central deployment
 - **Workbench** is the executor on the engineer's machine, the agent in the architecture.
 - **Agent channel** is Workbench's outbound snapshot publication path in `interfaces/agent`. It
   runs inside `lza registry publish` and `lza worker run`.
-- **Local GUI** is the page inside Workbench; the current interface for operations. Keep it working and
+- **Local GUI** is the page inside Workbench; the retained interface for local operations. Keep it working and
   fix defects; do not start new Web-only features without discussion, because the "Unified Web
   Interface and Local Job Execution" direction in ROADMAP.md may replace it.
 - **Server** is the Compose `server` container that runs the Backend and serves the built Frontend.
@@ -38,7 +38,7 @@ Engineer machine                                      Central deployment
 - **Frontend** is the central browser application for viewing customers, active generation status,
   snapshots, and Observed Changes. Its customer list shows a seven-day change count; a `+` marks a
   lower bound. Customer detail requests publication and retains generation-scoped history.
-- **Registry** is the Backend's current function of managing customers, generations, and snapshots.
+- **Registry** is the Backend's current function of managing customers, generations, snapshots, workers, access and jobs.
 - **Workspace** is a local directory with configuration and state used to operate an LZA deployment.
 - **Customer** is the registry record that owns target expectations and groups generations.
 - **Generation** is the internal record for one LZA deployment under a customer. A customer has at

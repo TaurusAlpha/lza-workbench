@@ -221,21 +221,22 @@ Workbench refuses files with group or other permissions and refuses symbolic lin
 
 ## Local worker
 
-Use a trusted HTTPS registry with migration `0003_workers`. The default loopback HTTP
-server needs a TLS endpoint for worker use. Configure the workspace registry link and authenticate
-to the matching AWS account externally. Use an AWS profile with observation permissions.
+Use a trusted HTTPS Registry with the Phase 0.2 schema on a fresh database. The default loopback
+HTTP server needs a TLS endpoint for worker use. Authenticate externally with an AWS profile that
+has observation and configuration-read permissions. See the [acceptance runbook](../docs/phase-0-acceptance.md).
 
 1. In the registry UI, open **Workers**, enter a display name and select **Add worker**.
 2. Run the register command below and paste the enrollment token at the hidden prompt. The token
    is single use and expires after 15 minutes.
-3. Bind the existing test workspace and start the worker.
-4. For a new workspace, use connected init below to obtain access automatically. When linking a
-   workspace manually, an administrator can also use **Allow access** in **Workers**.
-5. On customer detail, confirm the worker is online and has reported an eligible binding. Select
+3. Use [connected init](#adopt-an-existing-deployment-with-connected-init) for a new workspace.
+   To link an existing workspace manually, configure its Registry link, run `lza worker bind` and
+   use the **Allow access** override when access has not already been granted.
+4. Start the worker. On customer detail, confirm it is online and has reported an eligible binding. Select
    **Publish status now** and wait for `succeeded`.
 
 ```sh
 lza worker register --registry-url https://registry.example.com
+# Manual link for an existing workspace
 lza worker bind --workspace-dir /absolute/path/to/workspace
 lza worker run
 ```

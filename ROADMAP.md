@@ -6,13 +6,9 @@ implement roadmap items directly. A direction must first be discussed and transl
 
 ## Web-First Workspace Lifecycle
 
-Continue developing the local Web interface as the primary interactive experience for workspace
-setup, configuration, deployment, status, and diagnostics. Keep the CLI for automation, debugging,
-SSH, and advanced use, with both interfaces reusing the same feature-owned behavior.
-
-The long-term home of this experience is the central frontend described in "Unified Web
-Interface and Local Job Execution"; until then the local Web GUI remains the interface for
-operations.
+Develop the central frontend as the primary interactive experience. Retain existing Local GUI
+capabilities during migration and preserve independent CLI setup, recovery and advanced operation.
+Keep workspace paths, authentication and configuration on the engineer's machine.
 
 ## Multi-User Operation
 
@@ -28,8 +24,8 @@ top-level `backend/` directory. Use FastAPI and PostgreSQL and run the service l
 Compose. Run the service independently of `lza`.
 
 Keep all AWS operations and credentials on the engineer's machine. Workbench uses the engineer's
-local AWS profile and publishes snapshots over outbound HTTPS. The service stores only metadata
-and status snapshots. Customer configuration stays in the customer's repository or bucket.
+local AWS profile and publishes snapshots over outbound HTTPS. The service stores customer and generation metadata, snapshots, worker access and presence,
+and job records. Customer configuration stays in the customer's repository or bucket.
 
 Close the installation record after an uninstall and preserve its history. A fresh install creates
 a new installation record under the same customer.
@@ -76,7 +72,7 @@ Make the frontend served by the central server the primary interactive interface
 customers, and reduce Workbench to the CLI plus a local worker. Operations are requested in the
 web interface and executed on the engineer's machine by the Workbench worker using the engineer's
 AWS profile. The server does not hold AWS credentials and does not execute operations. The worker
-polls the server over outbound HTTPS and reports progress and results. The mapping from an
+polls the server over outbound HTTPS and reports progress and results. The mapping from a
 customer to a local workspace and AWS profile stays in local configuration and is never sent
 to the server.
 
@@ -84,9 +80,15 @@ The existing Local GUI remains during migration. The accepted first slice delive
 Contract v2 and then the read-only `status.publish` worker. Phase 0.1 adds worker registration,
 scoped credentials, presence and administrative access controls. Phase 0.2 adds read-only adoption
 from AWS and the configured repository with automatic customer matching and worker access. Phase 1
-adds pipeline inspection. Later phases add previews,
-configuration transfers and non-destructive installer operations. Destructive execution stays in
-the engineer's terminal, with the central interface providing reviewed scope and hand-off.
+adds pipeline inspection after this documentation checkpoint and separately scoped greenfield
+cleanup. Phase 2 adds workspace reads and plans. Phase 3 introduces the first gated non-destructive
+mutation. Phase 4 adds installer deployment and Phase 5 adds uninstall hand-off and reporting.
+Destructive execution stays in the engineer's terminal.
+
+Frontend Increment 1.1 shipped the application shell. Increment 1.2 adds customer tabs and active
+Overview. Jobs and History follow using existing capabilities, then pipeline diagnostics as Phase 1
+provides the required data. Configuration, Deployment and Installer follow their capability gates.
+See the [frontend design](docs/frontend-design.md).
 
 Before enabling worker mutations, extend operation authorization and require plan-bound confirmation,
 mutation recovery and shared workspace operation locking. These requirements precede any move to
