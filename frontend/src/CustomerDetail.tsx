@@ -167,13 +167,6 @@ export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
   useEffect(() => {
     if (unauthorized) onUnauthorized();
   }, [onUnauthorized, unauthorized]);
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      void queryClient.refetchQueries({ type: 'active' }, { cancelRefetch: false });
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, [queryClient]);
-
   async function closeGeneration(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setClosing(true);

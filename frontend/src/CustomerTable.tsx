@@ -1,7 +1,6 @@
-import { Badge, Table } from '@mantine/core';
+import { Badge, VisuallyHidden } from '@mantine/core';
 import type { components } from './api.generated';
 
-type Customer = components['schemas']['CustomerResponse'];
 type CurrentView = components['schemas']['GenerationDetail']['current_view'];
 type ChangesPage = components['schemas']['ChangesPage'];
 type ObservedChange = components['schemas']['ObservedChange'];
@@ -66,25 +65,21 @@ export function summarizeRecentChanges(page: ChangesPage) {
   return { byCustomer, truncated: page.total > page.items.length };
 }
 
-export function RecentChangesCell({ customerId, recent, onOpen }: {
+export function RecentChangeCount({ customerId, recent, loading }: {
   customerId: string;
   recent: ReturnType<typeof summarizeRecentChanges> | undefined;
-  onOpen: () => void;
+  loading: boolean;
 }) {
   const { count, warning } = recent?.byCustomer.get(customerId) ?? { count: 0, warning: false };
-  const description = !recent
-    ? 'Recent count unavailable'
-    : `${recent.truncated ? 'At least ' : ''}${count} changes in the last 7 days`;
+  const description = recent
+    ? `${recent.truncated ? 'At least ' : ''}${count} observed changes in the last 7 days`
+    : loading ? 'Loading recent change count' : 'Recent change count unavailable';
   return (
-    <Table.Td className={warning ? 'changes-warning' : undefined}>
-      <button type="button" className="changes-count" onClick={onOpen}
-        aria-label={`View customer history for ${customerId}. ${description}${warning ? ', includes warnings' : ''}.`}>
-        <span className={count === 0 ? 'secondary' : undefined}>
-          {!recent ? '…' : recent.truncated ? `${count}+` : count || '—'}
-        </span>
-        {warning && <span className="changes-warning-label">Warning</span>}
-      </button>
-    </Table.Td>
+    <div className={warning ? 'changes-count changes-warning' : 'changes-count'} title={description}>
+      <span aria-hidden="true">{recent ? (recent.truncated ? `${count}+` : count || '—') : (loading ? '…' : 'N/A')}</span>
+      <VisuallyHidden>{description}</VisuallyHidden>
+      {warning && <span className="changes-warning-label">Warning</span>}
+    </div>
   );
 }
 
@@ -131,52 +126,5 @@ export function ObservedChangesList({ changes }: { changes: ObservedChange[] }) 
         );
       })}
     </ol>
-  );
-}
-
-export function CustomerTable({ customers, changes, onOpenCustomer }: {
-  customers: Customer[];
-  changes: ChangesPage | undefined;
-  onOpenCustomer: (customer: Customer) => void;
-}) {
-  const sorted = [...customers].sort((left, right) =>
-    left.display_name.localeCompare(right.display_name) || left.id.localeCompare(right.id),
-  );
-  const recent = changes && summarizeRecentChanges(changes);
-  return (
-    <section className="table-panel" aria-label="Customers">
-      <div className="table-toolbar">
-        <span>{customers.length} {customers.length === 1 ? 'customer' : 'customers'}</span>
-      </div>
-      {!customers.length ? (
-        <div className="empty">
-          <h2>No customers registered</h2>
-          <p>Register a customer to begin tracking generations and published observations.</p>
-        </div>
-      ) : (
-        <Table.ScrollContainer minWidth={860} type="native">
-          <Table verticalSpacing="md" horizontalSpacing="md">
-            <Table.Thead><Table.Tr>
-              {['Customer', 'Customer ID', 'Management account', 'Home region'].map((label) => <Table.Th key={label} scope="col">{label}</Table.Th>)}
-              <Table.Th scope="col">Observed changes <span className="changes-window">Last 7 days</span></Table.Th>
-            </Table.Tr></Table.Thead>
-            <Table.Tbody>{sorted.map((customer) => (
-              <Table.Tr key={customer.id}>
-                <Table.Th scope="row" className="customer">{customer.display_name}</Table.Th>
-                <Table.Td className="identifier">
-                  <button type="button" className="customer-link" onClick={() => onOpenCustomer(customer)}>
-                    {customer.id}
-                  </button>
-                </Table.Td>
-                <Table.Td className="identifier">{customer.expected_management_account_id}</Table.Td>
-                <Table.Td className="identifier">{customer.expected_home_region}</Table.Td>
-                <RecentChangesCell customerId={customer.id} recent={recent}
-                  onOpen={() => onOpenCustomer(customer)} />
-              </Table.Tr>
-            ))}</Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
-      )}
-    </section>
   );
 }

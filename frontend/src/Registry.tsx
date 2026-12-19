@@ -1,10 +1,12 @@
-import { Alert, Button, Drawer, Loader, PasswordInput, TextInput } from '@mantine/core';
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  Alert, Badge, Button, Drawer, Loader, PasswordInput, TextInput, useMantineColorScheme,
+} from '@mantine/core';
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Workers } from './Workers';
 import { CustomerDetail } from './CustomerDetail';
-import { CustomerTable } from './CustomerTable';
+import { RecentChangeCount, summarizeRecentChanges } from './CustomerTable';
 import type { components } from './api.generated';
 import { postRegistry, readRegistry, Unauthorized } from './registryApi';
 
@@ -44,21 +46,50 @@ function SignIn({ onSubmit, rejected = false }: { onSubmit: (token: string) => v
   );
 }
 
-function CustomerList({ token, onUnauthorized, onOpenCustomer }: {
+const customersHash = '#/customers';
+const workersHash = '#/workers';
+
+type Route = { page: 'customers'; customerId?: string } | { page: 'workers' } | { page: 'invalid' };
+
+function readRoute(): Route {
+  const hash = window.location.hash;
+  if (!hash || hash === customersHash) return { page: 'customers' };
+  if (hash === workersHash) return { page: 'workers' };
+  const match = /^#\/customers\/([^/]+)$/.exec(hash);
+  if (match) {
+    try {
+      return { page: 'customers', customerId: decodeURIComponent(match[1]) };
+    } catch {
+      return { page: 'invalid' };
+    }
+  }
+  return { page: 'invalid' };
+}
+
+function customerHash(id: string) {
+  return `${customersHash}/${encodeURIComponent(id)}`;
+}
+
+const MIN_WIDTH = 240;
+const MAX_WIDTH = 460;
+
+function CustomerWorkspace({ token, route, onUnauthorized }: {
   token: string;
+  route: Exclude<Route, { page: 'workers' }>;
   onUnauthorized: () => void;
-  onOpenCustomer: (customer: Customer) => void;
 }) {
-  const queryClient = useQueryClient();
+  const customerId = route.page === 'customers' ? route.customerId : undefined;
+  const client = useQueryClient();
+  const [search, setSearch] = useState('');
+  const [width, setWidth] = useState(300);
+  const [collapsed, setCollapsed] = useState(false);
   const [registrationOpen, setRegistrationOpen] = useState(false);
-  const [registrationError, setRegistrationError] = useState('');
-  const [registering, setRegistering] = useState(false);
-  const customersQuery = useQuery({
+  const customers = useQuery({
     ...registryQueryOptions,
     queryKey: ['customers'],
     queryFn: ({ signal }) => readRegistry<Customers>('/api/v1/customers', token, signal),
   });
-  const recentQuery = useQuery({
+  const recent = useQuery({
     ...registryQueryOptions,
     queryKey: ['recent-changes'],
     queryFn: ({ signal }) => {
@@ -67,21 +98,45 @@ function CustomerList({ token, onUnauthorized, onOpenCustomer }: {
       return readRegistry<RecentChanges>(`/api/v1/changes?${params}`, token, signal);
     },
   });
-  const rejected = customersQuery.error instanceof Unauthorized || recentQuery.error instanceof Unauthorized;
+  const registration = useMutation({
+    mutationFn: (body: CustomerCreate) => postRegistry<Customer>('/api/v1/customers', token, body),
+    onSuccess: async (customer) => {
+      await client.cancelQueries({ queryKey: ['customers'] });
+      client.setQueryData<Customers>(['customers'], (previous) => [
+        ...(previous ?? []).filter(({ id }) => id !== customer.id), customer,
+      ]);
+      void client.invalidateQueries({ queryKey: ['customers'] });
+    },
+  });
+  const rejected = [customers.error, recent.error, registration.error]
+    .some((error) => error instanceof Unauthorized);
   useEffect(() => {
     if (rejected) onUnauthorized();
   }, [onUnauthorized, rejected]);
   useEffect(() => {
     const timer = window.setInterval(() => {
-      void queryClient.refetchQueries({ type: 'active' }, { cancelRefetch: false });
+      void client.refetchQueries({
+        type: 'active', predicate: (query) => query.queryKey[0] !== 'workers',
+      }, { cancelRefetch: false });
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [queryClient]);
+  }, [client]);
 
-  async function registerCustomer(event: FormEvent<HTMLFormElement>) {
+  const sorted = useMemo(() => [...(customers.data ?? [])].sort((left, right) =>
+    left.display_name.localeCompare(right.display_name) || left.id.localeCompare(right.id),
+  ), [customers.data]);
+  const counts = useMemo(() => recent.data && summarizeRecentChanges(recent.data), [recent.data]);
+  const term = search.trim().toLowerCase();
+  const visible = sorted.filter((customer) =>
+    [customer.display_name, customer.id, customer.expected_home_region]
+      .some((value) => value.toLowerCase().includes(term)),
+  );
+  const selected = sorted.find((customer) => customer.id === customerId);
+  const customerError = customers.isError && !(customers.error instanceof Unauthorized);
+  const registrationError = registration.error instanceof Unauthorized ? '' : registration.error?.message;
+
+  function registerCustomer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setRegistering(true);
-    setRegistrationError('');
     const form = new FormData(event.currentTarget);
     const body: CustomerCreate = {
       id: String(form.get('id') ?? '').trim(),
@@ -90,51 +145,134 @@ function CustomerList({ token, onUnauthorized, onOpenCustomer }: {
       expected_home_region: String(form.get('expected_home_region') ?? '').trim(),
       expected_installer_stack_name: String(form.get('expected_installer_stack_name') ?? '').trim(),
     };
-    try {
-      const customer = await postRegistry<Customer>('/api/v1/customers', token, body);
-      await queryClient.invalidateQueries({ queryKey: ['customers'] });
-      setRegistrationOpen(false);
-      onOpenCustomer(customer);
-    } catch (error) {
-      if (error instanceof Unauthorized) {
-        onUnauthorized();
-      } else {
-        setRegistrationError(error instanceof Error ? error.message : 'Customer registration failed.');
-      }
-    } finally {
-      setRegistering(false);
-    }
+    registration.mutate(body, {
+      onSuccess: (customer) => {
+        setRegistrationOpen(false);
+        setSearch('');
+        setCollapsed(false);
+        window.location.hash = customerHash(customer.id);
+      },
+    });
+  }
+
+  function resize(width: number) {
+    setWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width)));
   }
 
   return (
-    <main className="dashboard">
-      <div className="page-heading">
-        <div>
-          <h1>Customers</h1>
-          <p>Customers appear here after an engineer connects an existing deployment with <code>lza init --connected</code>.</p>
+    <div className="workspace">
+      <aside className="customer-sidebar" aria-label="Customer sidebar" style={{ width: collapsed ? undefined : width }}>
+        <div className="sidebar-heading">
+          {!collapsed && <h2>Customers</h2>}
+          <Button variant="subtle" size="compact-sm" aria-expanded={!collapsed}
+            aria-controls="sidebar-content" onClick={() => setCollapsed(!collapsed)}>
+            {collapsed ? 'Show customers' : 'Collapse'}
+          </Button>
         </div>
-        <div className="heading-actions">
-          {customersQuery.data && <span className="refresh-note">Refreshes every minute</span>}
-          <Button onClick={() => setRegistrationOpen(true)}>Register manually</Button>
+        <div id="sidebar-content" className="sidebar-content" hidden={collapsed}>
+          <TextInput aria-label="Search customers by name, ID, or home region"
+            placeholder="Search name, ID, or region" value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)} size="sm" />
+          <Button variant="light" fullWidth size="compact-sm" onClick={() => {
+            if (!registration.isPending) registration.reset();
+            setRegistrationOpen(true);
+          }}>Register manually</Button>
+          {customers.isPending && <p className="sidebar-message" role="status"><Loader size="xs" /> Loading customers…</p>}
+          {customerError && (
+            <Alert color="red" title="Unable to load customers" role="alert">
+              {customers.error?.message}
+              <Button variant="subtle" size="compact-sm" onClick={() => void customers.refetch()}>Retry</Button>
+            </Alert>
+          )}
+          {recent.isError && !(recent.error instanceof Unauthorized) && (
+            <Alert color="red" title="Unable to refresh change counts" role="alert">
+              {recent.error.message}
+              <Button variant="subtle" size="compact-sm" onClick={() => void recent.refetch()}>Retry</Button>
+            </Alert>
+          )}
+          {customers.isSuccess && !sorted.length && <p className="sidebar-message">No customers registered.</p>}
+          {!!sorted.length && !visible.length && <p className="sidebar-message">No customers match your search.</p>}
+          {!!visible.length && (
+            <nav aria-label="Registered customers">
+              <p className="sidebar-message">Observed changes · Last 7 days</p>
+              <ul className="customer-list">
+                {visible.map((customer) => (
+                  <li key={customer.id}>
+                    <a className="customer-row" href={customerHash(customer.id)}
+                      aria-current={customer.id === customerId ? 'page' : undefined}>
+                      <span className="customer-identity">
+                        <strong>{customer.display_name}</strong>
+                        <span className="identifier">{customer.id}</span>
+                        <span className="secondary">{customer.expected_home_region}</span>
+                      </span>
+                      <RecentChangeCount customerId={customer.id} recent={counts} loading={recent.isPending} />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          )}
         </div>
+      </aside>
+      {!collapsed && (
+        <div className="sidebar-resizer" role="separator" tabIndex={0} aria-label="Resize customer sidebar"
+          aria-controls="sidebar-content" aria-orientation="vertical"
+          aria-valuemin={MIN_WIDTH} aria-valuemax={MAX_WIDTH} aria-valuenow={width}
+          onPointerDown={(event) => {
+            if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            const handle = event.currentTarget;
+            if (handle.hasPointerCapture(event.pointerId) && handle.parentElement) {
+              resize(Math.round(event.clientX - handle.parentElement.getBoundingClientRect().left));
+            }
+          }}
+          onKeyDown={(event) => {
+            const widths = new Map([
+              ['ArrowLeft', width - 16], ['ArrowRight', width + 16],
+              ['Home', MIN_WIDTH], ['End', MAX_WIDTH],
+            ]);
+            const next = widths.get(event.key);
+            if (next === undefined) return;
+            event.preventDefault();
+            resize(next);
+          }}
+        />
+      )}
+      <div className="workspace-detail" key={customerId ?? route.page}>
+        {selected ? (
+          <CustomerDetail customer={selected} token={token}
+            onBack={() => { window.location.hash = customersHash; }} onUnauthorized={onUnauthorized} />
+        ) : (
+          <main className="dashboard">
+            {route.page === 'invalid' ? (
+              <Alert color="orange" title="Page not found" role="alert">
+                <Button component="a" href={customersHash} variant="subtle" size="compact-sm">Go to customers</Button>
+              </Alert>
+            ) : !customerId ? (
+              <>
+                <h1>Customers</h1>
+                <p>Select a customer to view its installation and history.</p>
+                {customers.isSuccess && !sorted.length && (
+                  <p>Customers appear after an engineer runs <code>lza init --connected</code>.
+                    You can also register one manually.</p>
+                )}
+              </>
+            ) : customers.isPending ? (
+              <div className="notice" role="status"><Loader size="sm" /> Loading customer…</div>
+            ) : customerError ? (
+              <Alert color="red" title="Unable to look up customer" role="alert">
+                <Button variant="subtle" size="compact-sm" onClick={() => void customers.refetch()}>Retry</Button>
+              </Alert>
+            ) : !rejected && (
+              <Alert color="orange" title="Customer not found" role="alert">
+                No registered customer has the ID <code>{customerId}</code>.
+                <Button component="a" href={customersHash} variant="subtle" size="compact-sm">All customers</Button>
+              </Alert>
+            )}
+          </main>
+        )}
       </div>
-      {customersQuery.isPending && <div className="notice" role="status"><Loader size="sm" /> Loading customers…</div>}
-      {customersQuery.isError && !(customersQuery.error instanceof Unauthorized) && (
-        <Alert color="red" title="Unable to load customers" role="alert" mb="md">
-          {customersQuery.error instanceof Error ? customersQuery.error.message : 'Check that the registry service is running.'}
-          <Button variant="subtle" size="compact-sm" ml="sm" onClick={() => void customersQuery.refetch()}>Retry</Button>
-        </Alert>
-      )}
-      {recentQuery.isError && !(recentQuery.error instanceof Unauthorized) && (
-        <Alert color="red" title="Unable to load recent changes" role="alert" mb="md">
-          {recentQuery.error instanceof Error ? recentQuery.error.message : 'Check that the registry service is running.'}
-          <Button variant="subtle" size="compact-sm" ml="sm" onClick={() => void recentQuery.refetch()}>Retry</Button>
-        </Alert>
-      )}
-      {customersQuery.data && (
-        <CustomerTable customers={customersQuery.data} changes={recentQuery.data}
-          onOpenCustomer={onOpenCustomer} />
-      )}
       <Drawer opened={registrationOpen} onClose={() => setRegistrationOpen(false)} title="Register customer"
         position="right" size={480}>
         <form className="registration-form" onSubmit={registerCustomer}>
@@ -152,57 +290,70 @@ function CustomerList({ token, onUnauthorized, onOpenCustomer }: {
               {registrationError}
             </Alert>
           )}
-          <Button type="submit" loading={registering}>Register customer</Button>
+          <Button type="submit" loading={registration.isPending}>Register customer</Button>
         </form>
       </Drawer>
-    </main>
+    </div>
   );
 }
 
-export function Registry() {
-  const [session, setSession] = useState<{ token: string; client: QueryClient; revision: number }>();
-  const [rejected, setRejected] = useState(false);
-  const [customer, setCustomer] = useState<Customer>();
-  const [showWorkers, setShowWorkers] = useState(false);
+type Session = { token: string; client: QueryClient };
 
-  const signIn = useCallback((token: string) => {
-    setRejected(false);
-    setSession((current) => ({
-      token,
-      client: new QueryClient(),
-      revision: (current?.revision ?? 0) + 1,
-    }));
+export function Registry() {
+  const [{ session, rejected }, setAuth] = useState<{ session?: Session; rejected?: boolean }>({});
+  const [route, setRoute] = useState(readRoute);
+  const { colorScheme, toggleColorScheme } = useMantineColorScheme();
+
+  useEffect(() => {
+    const onHashChange = () => setRoute(readRoute());
+    window.addEventListener('hashchange', onHashChange);
+    onHashChange();
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
+
+  function signIn(token: string) {
+    setAuth({ session: { token, client: new QueryClient() } });
+  }
+
   const onUnauthorized = useCallback(() => {
-    setSession(undefined);
-    setCustomer(undefined);
-    setRejected(true);
-    setShowWorkers(false);
-  }, []);
+    setAuth((current) => current.session === session ? { rejected: true } : current);
+  }, [session]);
 
   return (
     <>
       <header className="masthead">
-        <div className="brand-mark" aria-hidden="true"><i /><i /><i /></div>
-        <span>LZA Registry</span>
+        <span className="brand">LZA Workbench</span>
         {session && (
-          <>
-            <Button variant="subtle" onClick={() => { setCustomer(undefined); setShowWorkers(false); }}>Customers</Button>
-            <Button variant="subtle" onClick={() => { setCustomer(undefined); setShowWorkers(true); }}>Workers</Button>
-          </>
+          <nav className="masthead-nav" aria-label="Main navigation">
+            <Button component="a" href={customersHash} size="compact-sm"
+              variant={route.page === 'customers' ? 'light' : 'subtle'}
+              aria-current={route.page === 'customers' ? (route.customerId ? 'location' : 'page') : undefined}>
+              Customers
+            </Button>
+            <Button component="a" href={workersHash} size="compact-sm"
+              variant={route.page === 'workers' ? 'light' : 'subtle'}
+              aria-current={route.page === 'workers' ? 'page' : undefined}>Workers</Button>
+          </nav>
         )}
-        <a href="/registry/README.md">Registry guide</a>
+        <div className="masthead-actions">
+          <a className="guide-link" href="/registry/README.md">Registry guide</a>
+          <Button variant="default" size="compact-sm" onClick={toggleColorScheme}>
+            {colorScheme === 'dark' ? 'Light mode' : 'Dark mode'}
+          </Button>
+          {session && (
+            <>
+              <Badge variant="default">Administrator</Badge>
+              <Button variant="subtle" size="compact-sm" onClick={() => setAuth({})}>Sign out</Button>
+            </>
+          )}
+        </div>
       </header>
       {session ? (
-        <QueryClientProvider key={session.revision} client={session.client}>
-          {showWorkers ? (
+        <QueryClientProvider client={session.client}>
+          {route.page === 'workers' ? (
             <Workers token={session.token} onUnauthorized={onUnauthorized} />
-          ) : customer ? (
-            <CustomerDetail customer={customer} token={session.token}
-              onBack={() => setCustomer(undefined)} onUnauthorized={onUnauthorized} />
           ) : (
-            <CustomerList token={session.token} onUnauthorized={onUnauthorized}
-              onOpenCustomer={setCustomer} />
+            <CustomerWorkspace token={session.token} route={route} onUnauthorized={onUnauthorized} />
           )}
         </QueryClientProvider>
       ) : <SignIn rejected={rejected} onSubmit={signIn} />}

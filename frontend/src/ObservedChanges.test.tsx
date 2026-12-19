@@ -1,7 +1,7 @@
-import { MantineProvider, Table } from '@mantine/core';
+import { MantineProvider } from '@mantine/core';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vitest';
-import { ObservedChangesList, RecentChangesCell, summarizeRecentChanges } from './CustomerTable';
+import { ObservedChangesList, RecentChangeCount, summarizeRecentChanges } from './CustomerTable';
 import type { components } from './api.generated';
 
 type ObservedChange = components['schemas']['ObservedChange'];
@@ -25,10 +25,7 @@ const absence: ObservedChange = {
 function renderCount(page: ChangesPage, customerId = 'example') {
   return renderToStaticMarkup(
     <MantineProvider>
-      <Table><Table.Tbody><Table.Tr>
-        <RecentChangesCell customerId={customerId} recent={summarizeRecentChanges(page)}
-          onOpen={() => undefined} />
-      </Table.Tr></Table.Tbody></Table>
+      <RecentChangeCount customerId={customerId} recent={summarizeRecentChanges(page)} loading={false} />
     </MantineProvider>,
   );
 }

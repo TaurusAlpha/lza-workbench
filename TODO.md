@@ -404,16 +404,20 @@ Notes:
 
 Design reference: [Frontend Design](docs/frontend-design.md).
 
-### Increment 1 — Application Shell + Overview
+### Increment 1.1 — Application Shell
 
-- [ ] Review the existing frontend architecture and identify reusable components, routing, state management, and API integrations.
-- [ ] Implement the split-pane application shell with compact header, global navigation, theme switching, and a resizable/collapsible customer sidebar.
-- [ ] Implement URL-based customer and tab selection.
+- [x] Review the existing frontend architecture, routing, state management, and API integrations.
+- [x] Implement the split-pane shell with Customers and Workers navigation, theme switching, and a searchable, resizable, collapsible customer sidebar.
+- [x] Implement hash-based customer and Workers selection, including direct links, navigation after sign-in and registration, and invalid destinations.
+- [x] Wire the existing customer detail and Workers screens into the shell with their authentication, registration, closure, history, and publication workflows.
+- [ ] Complete manual browser acceptance in light and dark themes, including navigation, session handling, sidebar behavior, and existing workflows.
+
+### Increment 1.2 — Customer Overview
+
+- [ ] Implement URL-based customer tab selection.
 - [ ] Implement consistent resource status, observation freshness, and collection outcome presentation.
 - [ ] Implement the customer Overview using existing Registry Contract v2 APIs.
 - [ ] Integrate the existing `status.publish` workflow and job polling into Overview.
-- [ ] Preserve existing authentication, customer registration, generation closure, snapshot history, and observed changes functionality.
-- [ ] Perform manual browser acceptance in light and dark themes.
 
 ### Subsequent increments
 

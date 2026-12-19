@@ -11,7 +11,7 @@ const theme = createTheme({
 });
 
 createRoot(document.getElementById('root')!).render(
-  <MantineProvider theme={theme} forceColorScheme="light">
+  <MantineProvider theme={theme} defaultColorScheme="light">
     <Registry />
   </MantineProvider>,
 );
