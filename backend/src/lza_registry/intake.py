@@ -50,14 +50,19 @@ def _validate_scope(customer: Customer, body: SnapshotIntake) -> None:
             )
 
 
-def _validate_clock(body: SnapshotIntake, now: datetime) -> datetime:
-    started = _utc(body.collection_started_at)
+def validate_collection_start(timestamp: datetime, now: datetime) -> datetime:
+    started = _utc(timestamp)
     if started > now + CLOCK_SKEW:
         raise SnapshotConflictError(
             "AMBIGUOUS_CLOCK",
             "collection_started_at is implausibly ahead of the registry clock.",
         )
 
+    return started
+
+
+def _validate_clock(body: SnapshotIntake, now: datetime) -> datetime:
+    started = validate_collection_start(body.collection_started_at, now)
     for resource in (
         body.installer_stack,
         body.configuration_repository,
@@ -126,6 +131,32 @@ def accept_snapshot(session: Session, customer_id: str, body: SnapshotIntake) ->
                 "Observed stack ARN does not match the registered account, region, and stack name.",
             )
 
+    active = resolve_generation(
+        session,
+        customer_id,
+        started=started,
+        stack_id=stack_id,
+        observed_at=stack.observation.observed_at
+        if outcome == ObservationOutcome.OBSERVED
+        else None,
+    )
+    session.flush()
+    snapshot = Snapshot(generation_id=active.id, payload=body.model_dump(mode="json"))
+    session.add(snapshot)
+    session.flush()
+    return snapshot
+
+
+def resolve_generation(
+    session: Session,
+    customer_id: str,
+    *,
+    started: datetime,
+    stack_id: str | None,
+    observed_at: datetime | None,
+    check_only: bool = False,
+) -> Generation:
+    """Resolve live evidence under the caller's customer lock."""
     closed = list(
         session.scalars(
             select(Generation)
@@ -137,7 +168,7 @@ def accept_snapshot(session: Session, customer_id: str, body: SnapshotIntake) ->
             .order_by(Generation.closed_at.desc())
         )
     )
-    if outcome == ObservationOutcome.OBSERVED and stack_id is not None:
+    if observed_at is not None and stack_id is not None:
         for generation in closed:
             if generation.installer_stack_id == stack_id:
                 raise SnapshotConflictError(
@@ -171,7 +202,7 @@ def accept_snapshot(session: Session, customer_id: str, body: SnapshotIntake) ->
     if (
         active is not None
         and active.opened_by_collection_started_at is not None
-        and outcome != ObservationOutcome.OBSERVED
+        and observed_at is None
         and started < _utc(active.opened_by_collection_started_at)
     ):
         raise SnapshotConflictError(
@@ -180,7 +211,7 @@ def accept_snapshot(session: Session, customer_id: str, body: SnapshotIntake) ->
         )
 
     if active is None:
-        if outcome != ObservationOutcome.OBSERVED or stack_id is None:
+        if observed_at is None or stack_id is None:
             raise SnapshotConflictError(
                 "NO_ACTIVE_GENERATION",
                 "No active generation exists and this collection has no eligible live stack ID.",
@@ -192,12 +223,12 @@ def accept_snapshot(session: Session, customer_id: str, body: SnapshotIntake) ->
             installer_stack_id=stack_id,
             opened_by_collection_started_at=started,
         )
-        session.add(active)
-        session.flush()
+        if not check_only:
+            session.add(active)
 
-    if outcome == ObservationOutcome.OBSERVED:
+    if observed_at is not None:
         if active.installer_stack_id is None:
-            evidence = _utc(body.installer_stack.observation.observed_at)
+            evidence = _utc(observed_at)
             comparable: datetime | None = None
             for payload in session.scalars(
                 select(Snapshot.payload).where(Snapshot.generation_id == active.id)
@@ -216,14 +247,12 @@ def accept_snapshot(session: Session, customer_id: str, body: SnapshotIntake) ->
                         "STALE_BINDING_OBSERVATION",
                         "A newer or equally timed comparable installer observation exists.",
                     )
-            active.installer_stack_id = stack_id
+            if not check_only:
+                active.installer_stack_id = stack_id
         elif active.installer_stack_id != stack_id:
             raise SnapshotConflictError(
                 "STACK_ID_CONFLICT",
                 "Observed stack ID differs from the active generation binding.",
             )
 
-    snapshot = Snapshot(generation_id=active.id, payload=body.model_dump(mode="json"))
-    session.add(snapshot)
-    session.commit()
-    return snapshot
+    return active

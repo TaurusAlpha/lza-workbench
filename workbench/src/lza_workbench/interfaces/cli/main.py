@@ -432,7 +432,6 @@ def config_init_command(
     )
 
 
-@config_app.command("download")
 @config_app.command("pull")
 def config_pull_command(
     dry_run: params.DryRun = False,
@@ -448,7 +447,6 @@ def config_pull_command(
     )
 
 
-@config_app.command("upload")
 @config_app.command("push")
 def config_push_command(
     dry_run: params.DryRun = False,

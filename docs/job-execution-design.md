@@ -345,10 +345,15 @@ Lease ownership uses the token, stored as a hash. Invalid transitions and expire
 leases return 409. Queue reads, enqueue and claim sweep expired jobs. Heartbeat and completion
 check expiry under the job row lock. Interrupted jobs require a new request. Polling job detail
 every three seconds can skip brief intermediate states. Workbench reports success after a successful
-upload response. The backend currently records that report separately from snapshot intake.
+upload response. The backend requires a receipt from that job before accepting success. Intake and completion
+remain separate requests.
 Confirm the snapshot in history when verifying publication. Resource outcomes follow Registry
 Contract v2. See the [checkpoint](phase-0.2-checkpoint.md) for receipt linkage and generation scope.
 
+
+Publication jobs are customer-scoped. Intake resolves the generation and atomically associates
+the accepted snapshot with its job. An identical upload replay returns the original receipt while
+the job is running under a valid lease.
 
 The scoped Workbench worker reuses explicit-target collection, with workspace persistence
 disabled. Only `status.publish` passes enqueue validation. The queue expires leases at request
@@ -403,7 +408,8 @@ The backend trusts the authenticated worker's AWS assertion. It has no AWS crede
 After download validation and local destination reservation, the worker finalizes onboarding. The
 management account unique constraint and transactional insert make concurrent registrations converge
 on one internal customer ID. The Registry checks the registered region, installer name and active
-stack identity. It rejects conflicting targets, installers from a closed generation, and existing customers without an active generation. New records use the management account
+stack identity. It rejects conflicting or closed installer targets. A reinstall can open a successor
+after the same closure boundary used for snapshot intake. New records use the management account
 as the initial display name. Local aliases are independent.
 
 Finalization grants `status.publish` access automatically. An administrator can block a worker and

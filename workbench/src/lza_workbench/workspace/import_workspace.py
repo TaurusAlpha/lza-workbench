@@ -28,7 +28,6 @@ from lza_workbench.configuration.validation import (
 from lza_workbench.errors import LzaError
 from lza_workbench.infrastructure.aws.cloudformation import (
     get_cloudformation_stack_status,
-    get_cloudformation_stack_template,
 )
 from lza_workbench.infrastructure.aws.secrets_manager import inspect_secret_details
 from lza_workbench.infrastructure.aws.session import resolve_aws_execution_context
@@ -40,7 +39,7 @@ from lza_workbench.installer.sync import (
     prepare_installer_template_sync,
     write_installer_template,
 )
-from lza_workbench.installer.versions import resolve_deployed_installer_version
+from lza_workbench.installer.versions.detection import read_deployed_installer
 from lza_workbench.workspace.paths import normalize_customer_slug
 from lza_workbench.workspace.persistence import (
     WORKSPACE_CONFIG_FILE,
@@ -524,20 +523,20 @@ def _inspect_live_installer(
     installer_discovered = True
     discovered_stack_status = f"{cfn_status.stack_name} ({cfn_status.stack_status})"
     ssm_client = aws_ctx.factory.get_client("ssm")
-    deployed_template = get_cloudformation_stack_template(client=cfn_client, stack_name=stack_name)
-    if deployed_template is None:
-        recommendations.append(
-            "Live installer template could not be retrieved. Ensure the AWS identity "
-            "has cloudformation:GetTemplate, then run 'lza installer import'."
-        )
-    deployed_version = resolve_deployed_installer_version(
+    deployed_template, deployed_version = read_deployed_installer(
         cfn_client=cfn_client,
         ssm_client=ssm_client,
+        stack_id=cfn_status.stack_id,
         stack_name=stack_name,
         accelerator_prefix=(
             cfn_status.deployed_parameters.get("AcceleratorPrefix") or config.lza.accelerator_prefix
         ),
     )
+    if deployed_template is None:
+        recommendations.append(
+            "Live installer template could not be retrieved. Ensure the AWS identity "
+            "has cloudformation:GetTemplate, then run 'lza installer import'."
+        )
     installer_template_path: Path | None = None
     installer_template_body: str | None = None
     if deployed_template is not None:
@@ -653,7 +652,7 @@ def _build_import_recommendations(
     if installer_discovered:
         if config.configuration.repository.type == "s3" and state.configuration.last_pull is None:
             recommendations.append(
-                "Run 'lza config download' to pull the latest remote S3 configuration archive."
+                "Run 'lza config pull' to pull the latest remote S3 configuration archive."
             )
         recommendations.append("Run 'lza status' to inspect overall workspace readiness.")
         recommendations.append(

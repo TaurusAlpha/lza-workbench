@@ -2,7 +2,7 @@
 
 This is a short human-facing map of where project files belong and what they own. The application
 tree is generated from the filesystem and the first line of each module purpose docstring by
-running `make file-architecture`.
+running `make docs`.
 
 ## Components and where they run
 
@@ -23,7 +23,7 @@ Engineer machine                                      Central deployment
 | Auth | Local GUI has no application sign-in. Direct publication uses the administrator bearer. Workers use individual credentials. | Administrator routes and scoped worker routes have separate authentication. |
 | Data store | `lza-workspace.yaml`, `.lza/state.json`, and local workspace files | PostgreSQL in the separate `db` container, backed by a named volume |
 | Default host port | Local GUI at `127.0.0.1:8000` | Server at `127.0.0.1:8081`, PostgreSQL at `127.0.0.1:5433` |
-| Start | Run `lza ui` for the Local GUI or invoke a CLI command. | Run `make server-up` at the repository root. |
+| Start | Run `lza ui` for the Local GUI or invoke a CLI command. | Run `make up` at the repository root. |
 
 ## Glossary
 

@@ -12,15 +12,22 @@ The `lza` tool runs AWS operations on the engineer's machine and sends observati
 registry through `lza registry publish`. Registry Contract v2 is customer-centric and tracks
 reinstallations as internal generations. The Workbench publisher and frontend use the same
 customer-centric contract. Customer detail also queues **Publish status now** for a
-[local HTTPS worker](../workbench/README.md#local-worker). The jobs table is added by
-`0002_jobs`. See the [job API](../docs/job-execution-design.md#11-the-first-slice-framework--statuspublish).
+[local HTTPS worker](../workbench/README.md#local-worker). The consolidated `0001_registry` revision creates the fresh schema. See the [job API](../docs/job-execution-design.md#11-the-first-slice-framework--statuspublish).
 See the [component map](../docs/FILE-ARCHITECTURE.md).
 
 ## Start locally
 
 From the repository root, run `make up`. The build generates a private `deploy/.env` with
 random local credentials if the file is missing. Use `make down` to stop the stack and retain
-its data.
+its data, `make front` or `make back` to rebuild and restart the `server` container without resetting
+data, and `make reset` when you intentionally want to wipe the local database volume and regenerate
+`deploy/.env` credentials.
+
+During greenfield development, schema changes stay consolidated in the single `0001_registry`
+baseline. Normal startup runs `alembic upgrade head` and never automatically resets the database.
+If an existing local database references a removed Alembic revision, startup fails with guidance to
+run `make reset` (or inspect/restore the database if data must be kept). Running `make reset`
+invalidates existing worker credentials and requires re-enrollment.
 
 For Phase 0.2, use a fresh database. The Alembic revisions define a unique management account and
 a durable block per worker and customer. In **Workers**, create registrations and manage access as
@@ -148,9 +155,8 @@ It creates a random customer ID by default. Supply `--customer-id <id>` to choos
 
 ## Run checks
 
-From the repository root, run `make backend-test`. It uses an existing
-`REGISTRY_TEST_POSTGRES_URL` or builds the local test database URL from `deploy/.env`.
-For manual checks from `backend/`, with the Compose database running and its settings loaded:
+From the repository root, run `make check` for Ruff, import-linter, TypeScript, and ESLint checks.
+To run the backend test suite manually from `backend/` with the Compose database running and its settings loaded:
 
 ```sh
 uv run --locked ruff check .

@@ -117,6 +117,18 @@ def test_lease_and_completion(client, worker_customer, failure, worker_auth):
     )
     assert invalid.status_code == 422
     assert "/secret" not in invalid.text and lease["lease_token"] not in invalid.text
+    if failure is None:
+        from test_snapshots import snapshot_payload
+
+        target = client.get(f"/api/v1/customers/{customer}").json()
+        payload = snapshot_payload(target)
+        assert client.post(f"/api/v1/customers/{customer}/snapshots", json=payload).status_code == 201
+        denied = client.post(f"{worker}/complete", headers=worker_auth, json=result)
+        assert denied.json()["detail"] == "SNAPSHOT_RECEIPT_REQUIRED"
+        upload = worker_auth | {"X-Worker-Lease": lease["lease_token"]}
+        receipt = client.post(f"{worker}/snapshot", headers=upload, json=payload)
+        assert receipt.status_code == 201
+        assert client.post(f"{worker}/snapshot", headers=upload, json=payload).json() == receipt.json()
     done = client.post(f"{worker}/complete", headers=worker_auth, json=result).json()
     assert done["status"] == result["status"] and done["error_code"] == failure
     assert client.post(f"{worker}/complete", headers=worker_auth, json=result).json() == done

@@ -9,7 +9,6 @@ from lza_workbench.errors import LzaError
 from lza_workbench.infrastructure.aws.cloudformation import (
     CfnStackStatusResult,
     get_cloudformation_stack_status,
-    get_cloudformation_stack_template,
 )
 from lza_workbench.infrastructure.aws.codepipeline import PipelineStateResult, get_pipeline_state
 from lza_workbench.infrastructure.aws.session import resolve_aws_execution_context
@@ -18,7 +17,7 @@ from lza_workbench.installer.sync import (
     sync_installer_state,
     sync_installer_template,
 )
-from lza_workbench.installer.versions import resolve_deployed_installer_version
+from lza_workbench.installer.versions.detection import read_deployed_installer
 from lza_workbench.pipeline.state import record_pipeline_observation
 from lza_workbench.workspace.context import load_workspace_context
 from lza_workbench.workspace.schema import WorkspaceConfig, WorkspaceState
@@ -78,22 +77,20 @@ def import_installer_workflow(
         )
 
     ssm_client = aws_context.factory.get_client("ssm")
-    deployed_template = get_cloudformation_stack_template(
-        client=cfn_client, stack_name=resolved_stack_name
+    deployed_template, deployed_version = read_deployed_installer(
+        cfn_client=cfn_client,
+        ssm_client=ssm_client,
+        stack_id=cfn_status.stack_id,
+        stack_name=resolved_stack_name,
+        accelerator_prefix=(
+            cfn_status.deployed_parameters.get("AcceleratorPrefix") or config.lza.accelerator_prefix
+        ),
     )
     if deployed_template is None and not dry_run:
         raise LzaError(
             "Cannot import installer configuration because the live CloudFormation template "
             "could not be retrieved. Ensure the AWS identity has cloudformation:GetTemplate."
         )
-    deployed_version = resolve_deployed_installer_version(
-        cfn_client=cfn_client,
-        ssm_client=ssm_client,
-        stack_name=resolved_stack_name,
-        accelerator_prefix=(
-            cfn_status.deployed_parameters.get("AcceleratorPrefix") or config.lza.accelerator_prefix
-        ),
-    )
 
     prefix = config.lza.accelerator_prefix or "AWSAccelerator"
     installer_pipeline_name = config.pipelines.installer.name or f"{prefix}-Installer"

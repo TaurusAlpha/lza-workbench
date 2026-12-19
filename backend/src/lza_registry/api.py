@@ -195,6 +195,7 @@ def publish_customer_snapshot(
         raise HTTPException(status_code=409, detail=f"{exc.code}: {exc.detail}") from None
     if snapshot is None:
         raise HTTPException(status_code=404, detail="Customer not found")
+    session.commit()
     return SnapshotAccepted(received_at=snapshot.received_at)
 
 

@@ -17,7 +17,6 @@ from lza_workbench.configuration.validation import validate_yaml_syntax
 from lza_workbench.errors import LzaError
 from lza_workbench.infrastructure.aws.cloudformation import (
     get_cloudformation_stack_status,
-    get_cloudformation_stack_template,
 )
 from lza_workbench.infrastructure.aws.session import resolve_aws_execution_context
 from lza_workbench.installer.sync import (
@@ -26,7 +25,7 @@ from lza_workbench.installer.sync import (
     sync_installer_template,
 )
 from lza_workbench.installer.templates import inspect_template_parameters
-from lza_workbench.installer.versions import resolve_deployed_installer_version
+from lza_workbench.installer.versions.detection import read_deployed_installer
 from lza_workbench.interfaces.worker.config import (
     WorkerConfig,
     bind,
@@ -151,6 +150,7 @@ def onboard_workspace(
     aws.region = context.region
     name = (stack_name or config.environment_target.installer_stack_name).strip()
     cfn = context.factory.get_client("cloudformation")
+    started = datetime.now(UTC)
     stack = get_cloudformation_stack_status(client=cfn, stack_name=name)
     arn = (stack.stack_id or "").split(":")
     if (
@@ -174,22 +174,23 @@ def onboard_workspace(
         "home_region": aws.region,
         "installer_stack_name": name,
         "installer_stack_id": stack.stack_id,
+        "collection_started_at": started.isoformat(),
     }
     existing_id = registry_match(worker, assertion, check_only=True)
     ensure_unbound(worker, existing_id)
 
-    template = get_cloudformation_stack_template(client=cfn, stack_name=stack.stack_id)
-    if not template:
-        raise LzaError(
-            "Cannot read the live installer template. Check cloudformation:GetTemplate access."
-        )
-    version = resolve_deployed_installer_version(
+    template, version = read_deployed_installer(
         cfn_client=cfn,
         ssm_client=context.factory.get_client("ssm"),
+        stack_id=stack.stack_id,
         stack_name=name,
         accelerator_prefix=stack.deployed_parameters.get("AcceleratorPrefix")
         or config.lza.accelerator_prefix,
     )
+    if not template:
+        raise LzaError(
+            "Cannot read the live installer template. Check cloudformation:GetTemplate access."
+        )
     if version is None:
         raise LzaError(
             "The deployed LZA version could not be recovered from SSM or the live template."

@@ -1,0 +1,17 @@
+{
+  "venvPath": "workbench",
+  "venv": ".venv",
+  "executionEnvironments": [
+    {
+      "root": "workbench",
+      "extraPaths": ["workbench/src"]
+    },
+    {
+      "root": "backend",
+      "extraPaths": [
+        "backend/src",
+        "backend/.venv/lib/python3.13/site-packages"
+      ]
+    }
+  ]
+}

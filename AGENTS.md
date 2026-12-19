@@ -3,7 +3,7 @@
 ## Context
 
 - Read only files relevant to the task. Use `PROJECT.md` as the architectural source of truth, `README.md` for development guidance, and `TODO.md` when planned or unresolved work is relevant.
-- Before searching source files, grep `.repomix/repo-map.md` by module path or symbol. Do not load the entire index. If missing, run `make repo-map`.
+- Before searching source files, grep `.repomix/repo-map.md` by module path or symbol. Do not load the entire index. If missing, run `make docs`.
 - Select the component by runtime ownership: `workbench/` (local Python tool and AWS operations), `backend/` (registry API and persistence), `frontend/` (React UI), or `deploy/` (container deployment). Inspect other components only when the task crosses their boundaries.
 - Avoid reading generated files, lock files, `node_modules/`, and `dist/` unless necessary for the task.
 
@@ -13,6 +13,7 @@
 - Follow `PROJECT.md` and the configured import-linter contracts. Prefer existing patterns unless they compromise code quality.
 - Prefer Python over shell when practical.
 - Do not add compatibility with earlier application versions, database schemas, snapshot formats, workspace metadata, or API contracts unless explicitly requested. Do not reset or modify an existing database without explicit approval.
+- Keep a single fresh Alembic baseline (`0001_registry`) during greenfield development. Normal startup must never automatically reset a database; local dev resets require explicit `make reset`, which invalidates existing worker credentials and requires re-enrollment.
 - Keep `workbench/` and `backend/` independent: no cross-imports or deduplication of the two snapshot contract implementations (see `docs/registry-contract.md`).
 - After changing the backend API contract, regenerate frontend types with `npm run generate:api`.
 
@@ -42,7 +43,7 @@
 ## Documentation
 
 - Update documentation only when the requested change materially affects documented behavior or architecture. Maintain source docstrings as part of normal code changes.
-- Run `make file-architecture` after adding, removing, or moving an application module, or materially changing its responsibility and purpose docstring. Do not regenerate it for unrelated implementation changes.
+- Run `make docs` after adding, removing, or moving an application module, or materially changing its responsibility and purpose docstring. Do not regenerate it for unrelated implementation changes.
 
 ## Responses
 

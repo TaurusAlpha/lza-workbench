@@ -90,7 +90,7 @@ class Job(Base):
 
     id: Mapped[str] = mapped_column(String(), primary_key=True)
     customer_id: Mapped[str] = mapped_column(ForeignKey("customer.id"))
-    generation_id: Mapped[str | None] = mapped_column(ForeignKey("generation.id"))
+    snapshot_id: Mapped[int | None] = mapped_column(ForeignKey("snapshot.id"), unique=True)
     job_type: Mapped[str]
     job_class: Mapped[str]
     status: Mapped[str]

@@ -221,8 +221,9 @@ new destination. It performs AWS and repository reads. It finalizes Registry aut
 installing the staged directory, then saves the local binding. A finalization followed by local failure
 can leave a customer/access record without local readiness. Retry to match that record, or complete
 the local bind if the workspace was installed. Review a destination left by forced interruption before
-retrying. A known customer without an active generation needs lifecycle review before connected init
-can proceed under the current contract.
+retrying. Connected init can bind a successor using the same live installer and closure timing checks as
+snapshot intake. Publication jobs are customer-scoped and require their own snapshot receipt
+for successful completion.
 
 Workbench is one of several ways to operate LZA. External changes are routine. Show Workbench
 job outcomes separately from observed AWS resource and pipeline status. An `interrupted` job

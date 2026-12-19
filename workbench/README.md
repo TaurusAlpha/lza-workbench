@@ -11,10 +11,12 @@ examples.
 
 Run the commands in this section from the repository root.
 
-Use `make` to build the Workbench Python distributions and the registry container image.
-Use `make docs` to regenerate the architecture document and the repository map.
-Use `make up` to build and start the local registry, then open
-[http://127.0.0.1:8081](http://127.0.0.1:8081).
+Use `make` to print the available development targets:
+- `make dev` installs all local development dependencies for Workbench, backend, and frontend.
+- `make local` builds and reinstalls the `lza` CLI for the current user.
+- `make up` builds and starts the local Registry at [http://127.0.0.1:8081](http://127.0.0.1:8081).
+- `make check` runs Ruff, import-linter, TypeScript, and ESLint checks.
+- `make docs` regenerates the architecture document and repository map.
 
 Install the project and development dependencies:
 
@@ -31,7 +33,7 @@ uv --directory workbench run lza --help
 Install the current checkout as a local command for use from customer workspace directories:
 
 ```bash
-uv tool install --reinstall ./workbench
+make local
 ```
 
 If `lza` is not found, add the uv tool directory to the shell path:
@@ -224,6 +226,8 @@ Workbench refuses files with group or other permissions and refuses symbolic lin
 Use a trusted HTTPS Registry with the Phase 0.2 schema on a fresh database. The default loopback
 HTTP server needs a TLS endpoint for worker use. Authenticate externally with an AWS profile that
 has observation and configuration-read permissions. See the [acceptance runbook](../docs/phase-0-acceptance.md).
+Note: running `make reset` destroys the local Registry database and invalidates existing worker
+credentials, requiring re-enrollment.
 
 1. In the registry UI, open **Workers**, enter a display name and select **Add worker**.
 2. Run the register command below and paste the enrollment token at the hidden prompt. The token
@@ -280,7 +284,9 @@ Use **Publish status now** to verify the connection.
 
 Omit `--workspace-dir` to create a directory from the local alias in the current directory or set an
 absolute `workspace_root` in local `worker.yaml` to choose a different parent. Create the parent
-first. Use `--installer-stack-name` for a custom name. Connected init requires a new directory.
+first. Use `--installer-stack-name` for a custom name. Connected init requires a new directory. To adopt a reinstall with a worker that already binds
+that customer, stop the worker and remove the old entry from local `worker.yaml` first. Preserve
+the old workspace. Retry after the Registry closure window if adoption is rejected as too early.
 Use standalone `lza init` without `--connected` to work independently.
 
 The worker reads installer status and template, then retrieves the configured S3 archive or Git

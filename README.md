@@ -10,3 +10,15 @@ LZA deployment from each engineer's machine using the management account as the 
 - [Registry guide](backend/README.md) covers the server, frontend, and PostgreSQL setup.
 
 - [Phase 0 acceptance runbook](docs/phase-0-acceptance.md) covers onboarding, worker controls and the current frontend shell.
+
+## Development workflow
+
+Run `make` from the repository root for a summary of available targets:
+
+- `make dev` — install development dependencies for `workbench/`, `backend/`, and `frontend/`
+- `make up` / `make down` — start or stop the local Registry stack (`down` preserves persistent data)
+- `make front` / `make back` — rebuild and restart the Registry server after frontend or backend changes
+- `make local` — build and reinstall the local `lza` CLI for the current user
+- `make check` — run Ruff, import-linter, TypeScript, and ESLint checks
+- `make docs` — regenerate the repository map and architecture index
+- `make reset` — destructively recreate the local Registry database volume, regenerate `deploy/.env`, rebuild the stack, and reinstall `lza` (invalidates existing worker credentials and requires re-enrollment)

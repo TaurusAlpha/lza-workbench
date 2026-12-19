@@ -148,7 +148,7 @@ def test_imported_s3_push_without_sync_is_protected(
         assert "has not been verified" in result.safety_warning
         assert result.s3_bucket == "aws-accelerator-config-123456789012-eu-west-1"
     else:
-        with pytest.raises(LzaError, match="lza config download.*--force"):
+        with pytest.raises(LzaError, match="lza config pull.*--force"):
             push_configuration_workflow(
                 target_dir=configured_workspace,
                 aws_context=mock_aws_execution_context,

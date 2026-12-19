@@ -210,7 +210,7 @@ def _handle_s3_push(
         safety_warning = (
             "Remote S3 configuration has not been verified for this imported workspace. "
             "Local configuration may overwrite unknown remote state. "
-            "Run `lza config download` first, or use --force to explicitly override this check."
+            "Run `lza config pull` first, or use --force to explicitly override this check."
         )
         if not dry_run and not force and not overwrite_confirmed:
             raise LzaError(safety_warning)

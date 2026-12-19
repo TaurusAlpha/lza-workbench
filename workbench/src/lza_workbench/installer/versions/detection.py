@@ -24,15 +24,39 @@ def resolve_deployed_installer_version(
     accelerator_prefix: str,
 ) -> str | None:
     """Resolve a live installer version from SSM, then its stack template description."""
-    parameter_name = installer_version_parameter_name(accelerator_prefix, stack_name)
-    parameter_value = get_parameter_value(name=parameter_name, client=ssm_client)
-    if parameter_value is not None:
-        return normalize_lza_version(parameter_value)
+    version = _ssm_version(ssm_client, stack_name, accelerator_prefix)
+    if version is not None:
+        return version
 
     template_body = get_cloudformation_stack_template(client=cfn_client, stack_name=stack_name)
     if template_body is None:
         return None
     return extract_template_version(template_body)
+
+
+def _ssm_version(client: Any, stack_name: str, prefix: str) -> str | None:
+    value = get_parameter_value(
+        name=installer_version_parameter_name(prefix, stack_name), client=client
+    )
+    return normalize_lza_version(value) if value is not None else None
+
+
+def read_deployed_installer(
+    *,
+    cfn_client: Any,
+    ssm_client: Any,
+    stack_name: str,
+    stack_id: str | None,
+    accelerator_prefix: str,
+) -> tuple[str | None, str | None]:
+    """Read the installer template once and use it as the version fallback."""
+    template = get_cloudformation_stack_template(
+        client=cfn_client, stack_name=stack_id or stack_name
+    )
+    version = _ssm_version(ssm_client, stack_name, accelerator_prefix)
+    if version is None and template is not None:
+        version = extract_template_version(template)
+    return template, version
 
 
 __all__ = [

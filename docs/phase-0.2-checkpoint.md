@@ -15,7 +15,21 @@ and documentation changes. Runtime checks were outside the checkpoint scope.
 | Frontend | Increment 1.1 supplies the split-pane shell, hash-based customer and Workers navigation, search, resizing, collapse and themes. Increment 1.2 customer tabs and active Overview are pending. |
 | Mutations | Future dispatched mutations require reviewed operation-specific plans, live revalidation without a fixed plan TTL, valid leases, an exclusive central gate, a shared local operation lock, durable recovery evidence and observation refresh. Terminal-only destructive execution remains the policy. |
 
-## Owner decisions
+## Approved decisions implemented
+
+Connected init and snapshot intake now share generation resolution. Publication jobs are
+customer-scoped and require a job-specific receipt for success. Administrative creation, grant,
+block, restore and revocation remain available. Increment 1.2 filters are approved and recorded
+in the frontend design. The fresh Alembic schema was consolidated. Download/upload and the
+duplicate executable alias were removed, and installer template/version discovery now shares a
+feature helper. Frontend extraction and dependency cleanup remain deferred.
+
+Automated verification passed with 70 backend tests on disposable PostgreSQL, 80 focused
+Workbench tests and 10 frontend tests. TypeScript and the Workbench import architecture
+contract passed. API types, both lockfiles and the file architecture were refreshed.
+Live HTTPS, AWS and browser acceptance remain open.
+
+## Decisions at the checkpoint (historical)
 
 1. **Adopting a successor generation.** Worker onboarding rejects a known account with no active
    generation. V2 intake can open a successor after the closure boundary using a new observed
@@ -43,7 +57,7 @@ Onboarding's two-system recovery is documented in [PROJECT.md](../PROJECT.md). A
 association without a completed local binding is possible after a failure. There is no implied
 distributed transaction or remote workspace repair.
 
-## Prioritized greenfield cleanup inventory
+## Greenfield cleanup inventory at the checkpoint (historical)
 
 | Priority | Location and evidence | Dependencies and risk | Recommended action |
 | --- | --- | --- | --- |
@@ -59,7 +73,7 @@ No legacy worker bearer or workspace-format migration was found on the current p
 current-format validation, independent v2 snapshot models, local metadata repair, timestamp
 fallbacks for stale evidence and standalone CLI operation. These serve current boundaries.
 
-## Cleanup order and acceptance
+## Original cleanup order and acceptance
 
 1. Obtain owner decisions on generation, receipts and administrative escape hatches.
 2. Update behavior and regression coverage together. Keep the block/restore boundary and existing

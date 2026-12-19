@@ -70,9 +70,61 @@ def upgrade() -> None:
         sa.Column("payload", JSONB(), nullable=False),
     )
     op.create_index("ix_snapshot_generation_id", "snapshot", ["generation_id", "id"])
+    op.create_table(
+        "jobs",
+        sa.Column("id", sa.String(), primary_key=True),
+        sa.Column("customer_id", sa.String(63), sa.ForeignKey("customer.id"), nullable=False),
+        sa.Column("snapshot_id", sa.BigInteger(), sa.ForeignKey("snapshot.id"), unique=True),
+        sa.Column("job_type", sa.String(), nullable=False),
+        sa.Column("job_class", sa.String(), nullable=False),
+        sa.Column("status", sa.String(), nullable=False),
+        sa.Column("idempotency_key", sa.String(), nullable=False),
+        sa.Column("lease_token_hash", sa.String()),
+        sa.Column("lease_expires_at", sa.DateTime(timezone=True)),
+        sa.Column("worker_id", sa.String()),
+        sa.Column("worker_label", sa.String()),
+        sa.Column("error_code", sa.String()),
+        sa.Column("error_summary", sa.String()),
+        sa.Column("result_summary", sa.String()),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.clock_timestamp(),
+            nullable=False,
+        ),
+        sa.Column("claimed_at", sa.DateTime(timezone=True)),
+        sa.Column("completed_at", sa.DateTime(timezone=True)),
+    )
+    op.create_index("uq_job_request", "jobs", ["customer_id", "idempotency_key"], unique=True)
+    op.create_index("ix_job_queue", "jobs", ["status", "created_at"])
+    op.create_table(
+        "worker",
+        sa.Column("id", sa.String(63), primary_key=True),
+        sa.Column("display_name", sa.String(), nullable=False),
+        sa.Column("enrollment_hash", sa.String(), unique=True),
+        sa.Column("enrollment_expires_at", sa.DateTime(timezone=True)),
+        sa.Column("credential_hash", sa.String(), unique=True),
+        sa.Column("revoked_at", sa.DateTime(timezone=True)),
+        sa.Column("last_seen_at", sa.DateTime(timezone=True)),
+        sa.Column("workbench_version", sa.String()),
+        sa.Column("protocol_version", sa.Integer()),
+        sa.Column("supported_job_types", JSONB()),
+        sa.Column("local_customer_ids", JSONB()),
+        sa.Column("local_publish_customer_ids", JSONB()),
+    )
+    op.create_table(
+        "worker_customer",
+        sa.Column("worker_id", sa.String(63), sa.ForeignKey("worker.id"), primary_key=True),
+        sa.Column("customer_id", sa.String(63), sa.ForeignKey("customer.id"), primary_key=True),
+        sa.Column("denied", sa.Boolean(), nullable=False, server_default=sa.false()),
+    )
+    op.create_index("ix_worker_customer_customer_id", "worker_customer", ["customer_id"])
 
 
 def downgrade() -> None:
+    op.drop_table("worker_customer")
+    op.drop_table("worker")
+    op.drop_table("jobs")
     op.drop_table("snapshot")
     op.drop_index("uq_generation_one_active_per_customer", table_name="generation")
     op.drop_index("ix_generation_customer_id", table_name="generation")

@@ -30,8 +30,6 @@ are identified explicitly in their reference sections.
 - `lza config init`
 - `lza config pull`
 - `lza config push`
-- `lza config download` (alias for `lza config pull`)
-- `lza config upload` (alias for `lza config push`)
 - `lza config deploy`
 - `lza config status` (alias for `lza status config`)
 - `lza config edit`
@@ -209,11 +207,11 @@ Planned work:
 - [x] In Local GUI configuration apply (`Pull`/`Push`/`Deploy`), send `overwrite_confirmed=true`
   only when the user explicitly checks the overwrite confirmation box.
 
-### `lza config push` and `lza config upload`
+### `lza config push`
 
 Synchronize the local customer `aws-accelerator-config` to the configured remote configuration source without starting the LZA pipeline.
 
-### `lza config pull` and `lza config download`
+### `lza config pull`
 
 Synchronize the configured remote customer configuration source into the local
 `aws-accelerator-config` directory.
@@ -334,8 +332,9 @@ Implemented registry work:
 
 ### Architecture checkpoint and separate greenfield cleanup
 
-- [ ] Review open lifecycle and authorization decisions and approve the cleanup scope before
-  changing code or schema. See the [Phase 0.2 checkpoint](docs/phase-0.2-checkpoint.md).
+- [x] Implement approved successor onboarding, job receipts, administrative access policy and
+  focused greenfield cleanup. The disposable PostgreSQL, focused Workbench and frontend suites
+  passed. See the [Phase 0.2 checkpoint](docs/phase-0.2-checkpoint.md).
 
 ### Planned worker operations
 
@@ -412,6 +411,9 @@ Design reference: [Frontend Design](docs/frontend-design.md).
 - [ ] Complete manual browser acceptance in light and dark themes, including navigation, session handling, sidebar behavior, and existing workflows.
 
 ### Increment 1.2 — Customer Overview
+
+Approved filters are All, Failed, Stale, Unknown and No active installation. Filters may overlap.
+Unknown or unfetched evidence implies neither healthy nor failed.
 
 - [ ] Implement URL-based customer tab selection.
 - [ ] Implement consistent resource status, observation freshness, and collection outcome presentation.

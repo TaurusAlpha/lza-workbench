@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from lza_registry.db import RegistrySession
 from lza_registry.intake import SnapshotConflictError, accept_snapshot
-from lza_registry.models import Customer, Generation, GenerationStatus, Job, Worker
+from lza_registry.models import Customer, Job, Snapshot, Worker
 from lza_registry.schemas import RegistryId
 from lza_registry.snapshot_schema import SnapshotAccepted, SnapshotIntake
 from lza_registry.workers import (
@@ -113,15 +113,11 @@ def customer_for_jobs(session: Session, customer_id: str) -> Customer:
 def enqueue(customer_id: RegistryId, body: Enqueue, session: RegistrySession) -> Job:
     expire_jobs(session)
     customer_for_jobs(session, customer_id)
-    active = select(Generation.id).where(
-        Generation.customer_id == customer_id, Generation.status == GenerationStatus.ACTIVE
-    )
     session.execute(
         insert(Job)
         .values(
             id=uuid4().hex,
             customer_id=customer_id,
-            generation_id=active.scalar_subquery(),
             job_type=body.job_type,
             job_class="read_only",
             status="queued",
@@ -261,6 +257,8 @@ def complete(
         return job
     if job.status != "running" or (body.status == "failed") != (body.error_code is not None):
         raise HTTPException(409, "INVALID_TRANSITION")
+    if body.status == "succeeded" and job.snapshot_id is None:
+        raise HTTPException(409, "SNAPSHOT_RECEIPT_REQUIRED")
     job.status = body.status
     job.error_code = body.error_code
     if body.error_code:
@@ -284,10 +282,19 @@ def publish_worker_snapshot(
     if job.status != "running" or job.job_type != "status.publish":
         raise HTTPException(409, "INVALID_TRANSITION")
     worker.last_seen_at = db_time(session)
+    if job.snapshot_id is not None:
+        snapshot = session.get(Snapshot, job.snapshot_id)
+        assert snapshot is not None
+        if snapshot.payload != body.model_dump(mode="json"):
+            raise HTTPException(409, "SNAPSHOT_ALREADY_ACCEPTED")
+        session.commit()
+        return SnapshotAccepted(received_at=snapshot.received_at)
     try:
         snapshot = accept_snapshot(session, job.customer_id, body)
     except SnapshotConflictError as exc:
         raise HTTPException(409, detail=f"{exc.code}: {exc.detail}") from None
     if snapshot is None:
         raise HTTPException(404, "Customer not found")
+    job.snapshot_id = snapshot.id
+    session.commit()
     return SnapshotAccepted(received_at=snapshot.received_at)

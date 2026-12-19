@@ -3,14 +3,18 @@
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from lza_registry.db import RegistrySession
-from lza_registry.intake import stack_arn_matches_target
+from lza_registry.intake import (
+    SnapshotConflictError,
+    resolve_generation,
+    stack_arn_matches_target,
+    validate_collection_start,
+)
 from lza_registry.lifecycle import insert_customer
-from lza_registry.models import Customer, Generation, GenerationStatus, WorkerCustomer
+from lza_registry.models import Customer, WorkerCustomer
 from lza_registry.schemas import CustomerCreate, ManagementAccountId, RegistryId, RequiredText
 from lza_registry.workers import AuthenticatedWorker, db_time
 
@@ -22,34 +26,12 @@ class OnboardingRequest(BaseModel, extra="forbid"):
     home_region: RequiredText
     installer_stack_name: RequiredText
     installer_stack_id: RequiredText
+    collection_started_at: AwareDatetime
     check_only: bool = False
 
 
 class OnboardingResult(BaseModel):
     customer_id: RegistryId | None
-
-
-def verify_target(session: Session, customer: Customer, body: OnboardingRequest) -> Generation:
-    if (customer.expected_home_region, customer.expected_installer_stack_name) != (
-        body.home_region,
-        body.installer_stack_name,
-    ):
-        raise HTTPException(409, "Registered home region or installer name differs")
-    active = None
-    for generation in session.scalars(
-        select(Generation).where(Generation.customer_id == customer.id)
-    ):
-        if generation.status == GenerationStatus.ACTIVE:
-            active = generation
-        elif generation.installer_stack_id == body.installer_stack_id:
-            raise HTTPException(409, "Installer belongs to a closed generation")
-    if active is None:
-        raise HTTPException(
-            409, "No active generation. Ask the administrator to review the deployment."
-        )
-    if active.installer_stack_id not in (None, body.installer_stack_id):
-        raise HTTPException(409, "Registered installer stack ID differs")
-    return active
 
 
 @router.post("/onboard", operation_id="onboardCustomer")
@@ -63,6 +45,10 @@ def onboard(
         body.installer_stack_name,
     ):
         raise HTTPException(422, "Installer stack ARN does not match the asserted AWS target")
+    try:
+        started = validate_collection_start(body.collection_started_at, db_time(session))
+    except SnapshotConflictError as exc:
+        raise HTTPException(409, detail=f"{exc.code}: {exc.detail}") from None
     account_query = (
         select(Customer)
         .where(Customer.expected_management_account_id == body.management_account_id)
@@ -89,9 +75,23 @@ def onboard(
     link = session.get(WorkerCustomer, (worker.id, customer.id))
     if link and link.denied:
         raise HTTPException(403, "Worker access to this customer was blocked by an administrator")
-    active = verify_target(session, customer, body)
+    if (customer.expected_home_region, customer.expected_installer_stack_name) != (
+        body.home_region,
+        body.installer_stack_name,
+    ):
+        raise HTTPException(409, "Registered home region or installer name differs")
+    try:
+        resolve_generation(
+            session,
+            customer.id,
+            started=started,
+            stack_id=body.installer_stack_id,
+            observed_at=started,
+            check_only=body.check_only,
+        )
+    except SnapshotConflictError as exc:
+        raise HTTPException(409, detail=f"{exc.code}: {exc.detail}") from None
     if not body.check_only:
-        active.installer_stack_id = body.installer_stack_id
         if link is None:
             session.add(WorkerCustomer(worker_id=worker.id, customer_id=customer.id))
         worker.last_seen_at = db_time(session)

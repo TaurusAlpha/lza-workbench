@@ -729,6 +729,11 @@ export interface components {
             installer_stack_name: components["schemas"]["RequiredText"];
             installer_stack_id: components["schemas"]["RequiredText"];
             /**
+             * Collection Started At
+             * Format: date-time
+             */
+            collection_started_at: string;
+            /**
              * Check Only
              * @default false
              */

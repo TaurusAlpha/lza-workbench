@@ -113,7 +113,7 @@ last accepted CLI or worker publication.
 
 Backward compatibility with earlier application versions, database schemas, snapshot formats,
 workspace metadata, or API contracts is not required unless the project owner requests it.
-Alembic remains the schema-management mechanism. The initial registry and worker revisions define
+Alembic remains the schema-management mechanism. The consolidated initial revision defines
 the unique management account and worker access policy for fresh installations. Phase 0.2 has no
 upgrade or backfill for databases created from earlier revisions.
 Existing development databases may be recreated by the owner when needed. This implementation
@@ -129,11 +129,10 @@ closure use the customer-centric API.
 
 The [read-only worker](job-execution-design.md#11-the-first-slice-framework--statuspublish)
 uses this same intake. A job records dispatch and completion independently. Lease loss after
-intake cannot roll back a snapshot. The current backend accepts a worker's success report without
-requiring a linked snapshot receipt.
+intake cannot roll back a snapshot. Successful completion requires a snapshot receipt associated with that specific job.
 
 Connected init uses `POST /api/v1/worker/onboard`. The Registry trusts the enrolled worker's local
 AWS verification. For a known account, onboarding checks region, installer name, active stack ARN
-and access blocks. Onboarding stops when that account has no active generation. Snapshot intake
-retains the separate successor-generation behavior above. See the
+and access blocks. With no active generation, onboarding can open a successor using the same closure timing and
+installer evidence rules as snapshot intake. See the
 [job execution design](job-execution-design.md#phase-02--aws-native-customer-onboarding).

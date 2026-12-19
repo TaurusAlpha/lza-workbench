@@ -1,12 +1,19 @@
 """Verify worker onboarding against the fresh PostgreSQL registry."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 
-from test_jobs import register
+from sqlalchemy import update
+from test_jobs import REQUEST, WORKER, claim, register
+from test_snapshots import snapshot_payload
+
+from lza_registry.main import app
+from lza_registry.models import Generation
 
 PATH = "/api/v1/worker/onboard"
 TARGET = {
+    "collection_started_at": datetime.now(UTC).isoformat(),
     "management_account_id": "123456789012",
     "home_region": "eu-west-1",
     "installer_stack_name": "AWSAccelerator-InstallerStack",
@@ -96,3 +103,58 @@ def test_existing_customer_mismatch_and_explicit_denial(client, worker_customer)
     assert client.post(PATH, headers=headers, json=TARGET | {"profile": "local"}).status_code == 422
     assert client.post(f"/api/v1/workers/{worker}/revoke").status_code == 200
     assert client.post(PATH, headers=headers, json=TARGET).status_code == 401
+
+
+def test_successor_onboarding_shares_closure_boundary(client, worker_customer):
+    _, headers = register(client)
+    first = client.post(PATH, headers=headers, json=TARGET)
+    assert first.status_code == 200
+    path = f"/api/v1/customers/{worker_customer}/generations"
+    original = client.get(path).json()[0]["id"]
+    customer_url = f"/api/v1/customers/{worker_customer}"
+    target = client.get(customer_url).json()
+    payload = snapshot_payload(target)
+    payload["installer_stack"]["stack_id"] = TARGET["installer_stack_id"]
+    assert client.post(f"{customer_url}/snapshots", json=payload).status_code == 201
+    job = client.post(f"{customer_url}/jobs", json=REQUEST).json()
+    assert client.post(f"{path}/{original}/close", json={"reason": "Reinstall"}).status_code == 200
+    fresh = TARGET | {
+        "collection_started_at": datetime.now(UTC).isoformat(),
+        "installer_stack_id": TARGET["installer_stack_id"].removesuffix("one") + "two",
+    }
+    assert (
+        client.post(PATH, headers=headers, json=fresh)
+        .json()["detail"]
+        .startswith("STALE_GENERATION")
+    )
+    with app.state.engine.begin() as connection:
+        connection.execute(
+            update(Generation)
+            .where(Generation.id == original)
+            .values(closed_at=datetime.now(UTC) - timedelta(minutes=6))
+        )
+    assert (
+        client.post(PATH, headers=headers, json=TARGET)
+        .json()["detail"]
+        .startswith("CLOSED_GENERATION")
+    )
+    assert client.post(PATH, headers=headers, json=fresh | {"check_only": True}).status_code == 200
+    assert len(client.get(path).json()) == 1
+    assert client.post(PATH, headers=headers, json=fresh).json()["customer_id"] == worker_customer
+    history = client.get(path).json()
+    assert {item["status"] for item in history} == {"ACTIVE", "CLOSED"}
+    assert next(item for item in history if item["status"] == "CLOSED")["id"] == original
+
+    successor = next(item["id"] for item in history if item["status"] == "ACTIVE")
+    assignment = claim(client, worker_customer, headers)
+    assert assignment["job_id"] == job["id"]
+    endpoint = f"{WORKER}/{job['id']}"
+    lease = {"lease_token": assignment["lease_token"]}
+    assert client.post(f"{endpoint}/heartbeat", headers=headers, json=lease).status_code == 200
+    successor_payload = snapshot_payload(target, observed_at=datetime.now(UTC))
+    successor_payload["installer_stack"]["stack_id"] = fresh["installer_stack_id"]
+    upload = headers | {"X-Worker-Lease": lease["lease_token"]}
+    assert client.post(f"{endpoint}/snapshot", headers=upload, json=successor_payload).status_code == 201
+    assert client.post(f"{endpoint}/complete", headers=headers, json=lease | {"status": "succeeded"}).status_code == 200
+    for generation in (original, successor):
+        assert len(client.get(f"{path}/{generation}/snapshots").json()) == 1

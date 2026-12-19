@@ -114,6 +114,7 @@ def adoption(tmp_path, monkeypatch):
             "installer_stack_name": STACK,
             "installer_stack_id": STACK_ID,
             "check_only": body["check_only"],
+            "collection_started_at": body["collection_started_at"],
         }
         requests.append(body["check_only"])
         if controls.conflict:

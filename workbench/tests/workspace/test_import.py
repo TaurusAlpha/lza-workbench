@@ -365,7 +365,7 @@ def test_import_workspace_live_aws_discovery_s3_repository(tmp_path: Path) -> No
         result.config.configuration.repository.bucket
         == "aws-accelerator-config-123456789012-eu-west-1"
     )
-    assert any("lza config download" in rec for rec in result.recommendations)
+    assert any("lza config pull" in rec for rec in result.recommendations)
 
 
 def test_apply_workspace_import_preserves_existing_installer_deployment(tmp_path: Path) -> None:
