@@ -91,6 +91,11 @@ _RegistryIdentifier = Annotated[
 ]
 
 
+def check_registry_url(url: AnyHttpUrl) -> None:
+    if url.username or url.password or url.query is not None or url.fragment is not None:
+        raise ValueError("Registry URL must omit user information, query parameters, and fragments.")
+
+
 class RegistryLink(WorkspaceModel):
     url: AnyHttpUrl
     customer_id: _RegistryIdentifier
@@ -98,10 +103,7 @@ class RegistryLink(WorkspaceModel):
     @field_validator("url")
     @classmethod
     def _validate_registry_url(cls, url: AnyHttpUrl) -> AnyHttpUrl:
-        if url.username or url.password or url.query is not None or url.fragment is not None:
-            raise ValueError("Registry URL must omit user information, query parameters, and fragments.")
-        if url.scheme != "https" and url.host not in {"localhost", "127.0.0.1", "[::1]"}:
-            raise ValueError("Registry URL must use HTTPS except on localhost.")
+        check_registry_url(url)
         return url
 
 

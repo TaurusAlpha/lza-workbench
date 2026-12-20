@@ -9,9 +9,9 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
+from lza_workbench.errors import LzaError
 from lza_workbench.infrastructure.aws.errors import ObservationOutcome
 from lza_workbench.interfaces.agent import publication
-from lza_workbench.interfaces.cli import main
 from lza_workbench.status.summary import (
     ConfigurationRepoSummary,
     InstallerStackSummary,
@@ -19,6 +19,7 @@ from lza_workbench.status.summary import (
     PipelineSummary,
     RootStatusResult,
 )
+from lza_workbench.workspace.context import load_workspace_context
 from lza_workbench.workspace.persistence import load_workspace_config, write_workspace_config
 from lza_workbench.workspace.schema import RegistryLink
 
@@ -89,7 +90,9 @@ def test_backend_conflict_has_actionable_customer_generation_guidance(monkeypatc
 
 @pytest.mark.parametrize("account", ["111111111111", "222222222222"])
 def test_publish_dry_run_verifies_before_collection(
-    initialized_workspace: Path, monkeypatch, capsys, account: str,
+    initialized_workspace: Path,
+    monkeypatch,
+    account: str,
 ) -> None:
     config = load_workspace_config(initialized_workspace)
     config.aws.account_id = "111111111111"
@@ -106,8 +109,13 @@ def test_publish_dry_run_verifies_before_collection(
             return collection_started_at
 
     status = RootStatusResult(
-        workspace_dir=None, customer_name="Sample", lza_version=config.lza.version,
-        profile="private-profile", region=config.aws.region, aws_identity=None, aws_error=None,
+        workspace_dir=None,
+        customer_name="Sample",
+        lza_version=config.lza.version,
+        profile="private-profile",
+        region=config.aws.region,
+        aws_identity=None,
+        aws_error=None,
         installer=InstallerStackSummary(name="Installer"),
         installer_pipeline=PipelineSummary(name="InstallerPipeline"),
         configuration_repo=ConfigurationRepoSummary(repository_type="codecommit"),
@@ -124,75 +132,27 @@ def test_publish_dry_run_verifies_before_collection(
         return status
 
     with (
-        patch("lza_workbench.infrastructure.aws.session.AwsClientFactory.validate_identity", return_value={"account": account}),
-        patch.object(publication, "datetime", FrozenClock),
-        patch.object(publication, "get_root_status_workflow", side_effect=collect) as collect_status,
-        patch.object(publication, "load_registry_token") as token,
-        patch.object(publication, "_send_snapshot") as send,
-    ):
-        exit_code = main(["registry", "publish", "--dry-run"] if account == config.aws.account_id else ["registry", "publish"])
-    output = capsys.readouterr().out
-    token.assert_not_called()
-    send.assert_not_called()
-    if account == config.aws.account_id:
-        assert exit_code == 0
-        payload = json.loads(output)
-        assert payload["schema_version"] == 2
-        assert payload["customer_id"] == "sample"
-        assert datetime.fromisoformat(
-            payload["collection_started_at"].replace("Z", "+00:00")
-        ) == collection_started_at
-        assert payload["configuration_pipeline"]["observation"]["outcome"] == "ACCESS_DENIED"
-        assert "private-profile" not in output
-        assert set(collect_status.call_args.kwargs) == {"environment_target", "aws_context"}
-        assert events == ["clock", "collect"]
-    else:
-        assert exit_code == 1
-        assert "management account verification failed" in output
-        collect_status.assert_not_called()
-        assert events == []
-
-
-def test_publisher_posts_the_v2_snapshot_to_the_customer_endpoint(
-    initialized_workspace: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config = load_workspace_config(initialized_workspace)
-    config.aws.account_id = "111111111111"
-    config.registry = RegistryLink(url="https://registry.example.test", customer_id="sample")
-    write_workspace_config(initialized_workspace, config)
-    monkeypatch.chdir(initialized_workspace)
-    now = datetime.now(UTC)
-    status = RootStatusResult(
-        workspace_dir=None,
-        customer_name="Sample",
-        lza_version=config.lza.version,
-        profile="private-profile",
-        region=config.aws.region,
-        aws_identity=None,
-        aws_error=None,
-        installer=InstallerStackSummary(name="AWSAccelerator-InstallerStack"),
-        installer_pipeline=PipelineSummary(name="AWSAccelerator-Installer"),
-        configuration_repo=ConfigurationRepoSummary(repository_type="codecommit"),
-        configuration_pipeline=PipelineSummary(
-            name="AWSAccelerator-Pipeline",
-            outcome=ObservationOutcome.ACCESS_DENIED,
-            last_attempt_at=now + timedelta(seconds=1),
+        patch(
+            "lza_workbench.infrastructure.aws.session.AwsClientFactory.validate_identity",
+            return_value={"account": account},
         ),
-        health=OverallHealthSummary("unknown", "unknown", "unknown"),
-    )
-    with (
-        patch("lza_workbench.infrastructure.aws.session.AwsClientFactory.validate_identity",
-              return_value={"account": "111111111111"}),
-        patch.object(publication, "get_root_status_workflow", return_value=status),
-        patch.object(publication, "load_registry_token", return_value=SecretStr("private-token")),
-        patch.object(publication, "_send_snapshot") as send,
+        patch.object(publication, "datetime", FrozenClock),
+        patch.object(
+            publication, "get_root_status_workflow", side_effect=collect
+        ) as collect_status,
     ):
-        publication.publish_workspace_snapshot()
-
-    send.assert_called_once()
-    url, snapshot_json, token = send.call_args.args
-    snapshot = json.loads(snapshot_json)
-    assert url == "https://registry.example.test/api/v1/customers/sample/snapshots"
-    assert snapshot["schema_version"] == 2
-    assert snapshot["customer_id"] == "sample"
-    assert token.get_secret_value() == "private-token"
+        workspace = load_workspace_context(initialized_workspace, include_state=False)
+        if account != config.aws.account_id:
+            with pytest.raises(LzaError, match="management account verification failed"):
+                publication.collect_snapshot(workspace)
+            collect_status.assert_not_called()
+            assert events == []
+            return
+        payload = publication.collect_snapshot(workspace).model_dump(mode="json")
+    assert payload["schema_version"] == 2
+    assert payload["customer_id"] == "sample"
+    assert datetime.fromisoformat(payload["collection_started_at"]) == collection_started_at
+    assert payload["configuration_pipeline"]["observation"]["outcome"] == "ACCESS_DENIED"
+    assert "private-profile" not in json.dumps(payload)
+    assert set(collect_status.call_args.kwargs) == {"environment_target", "aws_context"}
+    assert events == ["clock", "collect"]

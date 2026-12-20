@@ -13,7 +13,9 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from psycopg import sql
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
 
+from lza_registry.auth import bootstrap_admin
 from lza_registry.main import app
 
 
@@ -47,9 +49,12 @@ def database_url() -> Iterator[str]:
 @pytest.fixture
 def client(database_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setenv("DATABASE_URL", database_url)
-    token = token_urlsafe(32)
-    monkeypatch.setenv("REGISTRY_ADMIN_TOKEN", token)
-    with TestClient(app, headers={"Authorization": f"Bearer {token}"}) as client:
+    password = token_urlsafe(24)
+    with TestClient(app, base_url="https://testserver", headers={"X-Registry-CSRF": "1"}) as client:
+        with Session(app.state.engine) as session:
+            assert bootstrap_admin(session, "admin", password)
+        response = client.post("/api/v1/auth/login", json={"username": "admin", "password": password})
+        assert response.status_code == 200
         yield client
 
 

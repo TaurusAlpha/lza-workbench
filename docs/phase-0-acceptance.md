@@ -1,15 +1,16 @@
 # Manual acceptance through Phase 0.2
 
 Use a fresh disposable Registry database with the current backend and frontend behind a trusted
-HTTPS endpoint. The default loopback HTTP frontend is insufficient for the worker. Keep the
+HTTPS endpoint. Loopback HTTP works for a same-machine development check. Keep the
 acceptance Registry's records for evidence. Keep production databases, customer AWS resources,
 repository branches and existing workspace files untouched.
 
 Use two engineers with independently enrolled workers, local AWS profiles that resolve to the
 same test management account, and separate new workspace directories. For each deployed
 repository type under acceptance, use an installer and a test repository or bucket with complete
-LZA configuration. Sign in to the browser with the Registry administrator bearer and keep it out
-of shell history and evidence. Worker enrollment tokens go into the hidden CLI prompt.
+LZA configuration. Run `make bootstrap-admin` from the repository root against the isolated
+Registry after startup. Sign in with the administrator username/password. Keep passwords and
+worker enrollment tokens out of shell history and evidence.
 
 ## 1. Onboard both engineers
 
@@ -71,7 +72,7 @@ upload can add a snapshot even if completion is later interrupted.
 | Deferred worker | Stop both workers. After presence expires, enqueue once. The job stays queued. Start one worker and confirm the same job completes and adds one snapshot. |
 | AWS mismatch | With a stopped test worker, save its binding privately and set a per-customer `aws_profile` for an authenticated wrong-account test context. Use a test workspace without a role override that could redirect STS to the correct account. Start the worker and enqueue. Expect `AWS_CONTEXT_MISMATCH` and no new snapshot. Restore the binding and restart. |
 | Lease expiry | With one worker, enqueue and force-stop that specific acceptance process during `claimed` or `running`. Ctrl+C and SIGTERM drain instead. After 60 seconds from the last renewal, trigger a job detail read or use browser polling. Expect `interrupted` with `LEASE_EXPIRED`. If the job finished before the stop, repeat and capture a running attempt. Restarting the worker must leave the old job interrupted. |
-| Unsupported job | Use signed-in administrator access in the Registry's OpenAPI UI or a private API client. POST `{"job_type":"unsupported.acceptance","idempotency_key":"unsupported-acceptance"}` to `/api/v1/customers/{customer_id}/jobs`. Expect HTTP 422 and no new job. |
+| Unsupported job | Use a private API client with the administrator session cookie and `X-Registry-CSRF: 1`. POST `{"job_type":"unsupported.acceptance","idempotency_key":"unsupported-acceptance"}` to `/api/v1/customers/{customer_id}/jobs`. Expect HTTP 422 and no new job. |
 | Workspace integrity | Before requesting a successful publication, record SHA-256 checksums and modification times for the polling worker's `.lza/state.json` and `AWSAccelerator-InstallerStack.template`. Compare both values afterward. Both files remain unchanged. Use the installer path recorded in workspace metadata. |
 
 ## 3. Verify presence, access and failure recovery
@@ -99,8 +100,27 @@ Open `/#/customers/{customer_id}` before sign-in, sign in, navigate to `/#/worke
 browser Back and Forward. Test an invalid customer link. In both themes, check sidebar search,
 resize and collapse, customer selection, access management and queued/success/failure display.
 Check lifecycle and history on disposable records and session behavior on reload or expired
-administrator authentication. The customer tab routes and active Overview belong to Increment 1.2.
+administrator session. Verify reload preserves the session, logout revokes it, and expired sessions
+return to sign-in without changing the hash destination. The customer tab routes and active Overview belong to Increment 1.2.
 
 Stop test workers, restore any temporary local binding edits and clear browser authentication.
 Retain evidence in the isolated environment. Mark the applicable items in [TODO.md](../TODO.md)
 only when the corresponding scenarios have been verified.
+
+
+## 5. Accept Web authentication
+
+1. On a fresh isolated Registry, run `make up` and `make bootstrap-admin`. Confirm a second bootstrap
+   refuses to replace the account. Restart the Registry and sign in with the original credentials.
+2. Open a customer deep link in a private browser window. Confirm protected data is unavailable
+   before sign-in. Use a wrong username and a wrong password separately and confirm the same error.
+   In an isolated run, eight failures block subsequent sign-in until the 15-minute window expires.
+3. Sign in and reload the deep link. Confirm the application remains signed in. Inspect cookie
+   attributes without copying its value. Expect Secure, HttpOnly and SameSite=Strict.
+4. Open the Registry in two tabs. Sign out from one and refresh the other. Confirm it returns to
+   sign-in and retains the requested route. Confirm normal expiration also returns to sign-in.
+5. Enroll a test worker through the UI and complete a publication job. Confirm its credential
+   cannot access an administrative endpoint. The automated suite covers CSRF rejection and replay
+   of revoked or expired sessions.
+
+Apply these checks only to the isolated environment. Record outcomes without passwords or cookies.

@@ -136,7 +136,7 @@ def test_validation_does_not_echo_input(
     client: TestClient, snapshot_context: tuple[dict, dict, dict]
 ) -> None:
     customer, _, payload = snapshot_context
-    secret_like_value = client.headers["Authorization"].removeprefix("Bearer ")
+    secret_like_value = "synthetic-secret-like-input"
     payload["installer_stack"]["observation"][secret_like_value] = secret_like_value
     invalid = post_snapshot(client, customer["id"], payload)
     assert invalid.status_code == 422

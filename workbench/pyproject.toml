@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lza-workbench"
-version = "0.49.0"
+version = "0.50.2"
 
 description = "Toolkit for initializing and managing AWS Landing Zone Accelerator workspaces"
 readme = "README.md"
@@ -67,7 +67,6 @@ ignore_imports = [
   "lza_workbench.interfaces.cli.main -> lza_workbench.interfaces.worker.onboarding",
   "lza_workbench.interfaces.cli.main -> lza_workbench.interfaces.worker.runner",
   "lza_workbench.interfaces.worker.runner -> lza_workbench.interfaces.agent.publication",
-  "lza_workbench.interfaces.cli.main -> lza_workbench.interfaces.agent.publication",
   "lza_workbench.interfaces.cli.main -> lza_workbench.interfaces.web.main",
 ]
 

@@ -121,7 +121,25 @@ def upgrade() -> None:
     op.create_index("ix_worker_customer_customer_id", "worker_customer", ["customer_id"])
 
 
+    op.create_table(
+        "administrator",
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=False),
+        sa.Column("username", sa.String(), nullable=False),
+        sa.Column("password_hash", sa.String(), nullable=False),
+        sa.Column("failed_attempts", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("window_started_at", sa.DateTime(timezone=True)),
+        sa.CheckConstraint("id = 1", name="single_administrator"),
+    )
+    op.create_table(
+        "web_session",
+        sa.Column("credential_hash", sa.String(), primary_key=True),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+    )
+
+
 def downgrade() -> None:
+    op.drop_table("web_session")
+    op.drop_table("administrator")
     op.drop_table("worker_customer")
     op.drop_table("worker")
     op.drop_table("jobs")

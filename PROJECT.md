@@ -196,7 +196,8 @@ customer and Workers links, customer search, sidebar resizing and collapse, and 
 themes. Customer tabs and the active-evidence Overview follow in Increment 1.2. Expose meaningful
 LZA actions and preserve separate history, resource evidence and job outcomes.
 
-The central interface uses an outbound local worker over HTTPS. The server stores
+The central interface uses an outbound local worker. Workbench accepts HTTP for development
+and HTTPS when available. HTTP sends worker credentials without transport encryption. The server stores
 observations and coordinates jobs. AWS authentication, workspace bindings and execution remain on
 the engineer's machine. The CLI remains usable when the server is unreachable. Destructive
 execution stays in the terminal as capabilities migrate from the Local GUI. The customer-centric
@@ -206,8 +207,7 @@ target and leaves local workspace files unchanged.
 Administrators enroll and revoke workers and may explicitly allow, block or restore customer access.
 Separate worker credentials identify each executor. The Registry derives presence from authenticated
 communication. Dispatch requires current customer access, an enabled local binding and a supported
-job schema. Worker intake additionally checks lease ownership. Direct CLI publication uses the
-administrator bearer and requires the Registry only for upload. Dry-run collection is local.
+job schema. Worker intake additionally checks lease ownership. Publication is requested in the central Web UI and performed by the worker. Standalone CLI operations remain independent.
 
 Connected `lza init` adopts existing deployments using read-only AWS discovery and the configured
 configuration repository. Match customers by unique management account ID and verify region, installer
@@ -250,6 +250,14 @@ General principles:
 - Keep explicit control available for operations such as synchronization, execution, and monitoring.
 
 The current command set, detailed command behavior, unresolved command-design decisions, and implementation status are maintained in `TODO.md`.
+
+## Registry authentication
+
+The Registry has two authentication paths. The Web UI uses the bootstrapped administrator username
+and Argon2id password with an eight-hour server-side session and a Secure, HttpOnly, SameSite=Strict
+cookie. Browser mutations require a same-origin CSRF header. The Registry also accepts individual
+worker credentials for worker operations only. Enrollment and worker configuration stay separate
+from Web UI sessions. Normal startup preserves the administrator and databases.
 
 ## Development Model
 

@@ -20,7 +20,7 @@ Engineer machine                                      Central deployment
 | Backend | Local FastAPI in `workbench/src/lza_workbench/interfaces/web/` | Registry FastAPI in `backend/` |
 | Frontend | Bundled HTML, CSS, and JavaScript for the Local GUI | React, TypeScript, and Mantine in `frontend/`. The server serves the bundle and the browser runs it. |
 | AWS access | Uses the engineer's local AWS credentials for operations and observations. | Reads published observations from PostgreSQL. |
-| Auth | Local GUI has no application sign-in. Direct publication uses the administrator bearer. Workers use individual credentials. | Administrator routes and scoped worker routes have separate authentication. |
+| Auth | Local GUI has no application sign-in. Workers use individual credentials. | Administrator routes use Web sessions. Scoped worker routes use worker credentials. |
 | Data store | `lza-workspace.yaml`, `.lza/state.json`, and local workspace files | PostgreSQL in the separate `db` container, backed by a named volume |
 | Default host port | Local GUI at `127.0.0.1:8000` | Server at `127.0.0.1:8081`, PostgreSQL at `127.0.0.1:5433` |
 | Start | Run `lza ui` for the Local GUI or invoke a CLI command. | Run `make up` at the repository root. |
@@ -29,7 +29,7 @@ Engineer machine                                      Central deployment
 
 - **Workbench** is the executor on the engineer's machine, the agent in the architecture.
 - **Agent channel** is Workbench's outbound snapshot publication path in `interfaces/agent`. It
-  runs inside `lza registry publish` and `lza worker run`.
+  runs inside `lza worker run`.
 - **Local GUI** is the page inside Workbench; the retained interface for local operations. Keep it working and
   fix defects; do not start new Web-only features without discussion, because the "Unified Web
   Interface and Local Job Execution" direction in ROADMAP.md may replace it.
@@ -163,7 +163,7 @@ workbench/src/lza_workbench/                                  # LZA Workbench pa
 │   │   ├── status.py                                         # Status API adapter for the Web interface.
 │   │   └── uninstall.py                                      # Web API router for LZA uninstallation operations.
 │   └── worker/                                               # Outbound read-only registry worker.
-│       ├── config.py                                         # Restricted local customer bindings for one HTTPS registry.
+│       ├── config.py                                         # Restricted local customer bindings for one registry.
 │       ├── onboarding.py                                     # Connect a new workspace to an existing LZA deployment via read-only discovery.
 │       └── runner.py                                         # Poll for typed publication jobs and renew leases during read-only collection.
 ├── pipeline/                                                 # Pipeline feature package.
@@ -203,14 +203,13 @@ workbench/src/lza_workbench/                                  # LZA Workbench pa
 │   ├── initialize.py                                         # Workspace initialization workflow ('lza init').
 │   ├── paths.py                                              # Pure workspace naming and path-discovery helpers.
 │   ├── persistence.py                                        # Workspace persistence: YAML configuration and atomic JSON state loading/saving.
-│   ├── registry_credentials.py                               # Load the local registry administrator credential outside workspace storage.
 │   ├── schema.py                                             # Top-level workspace schema models for LZA Workbench.
 │   └── target_verification.py                                # Verify an AWS execution context against the configured customer target.
 └── errors.py                                                 # Common exception types for LZA Workbench.
 
 backend/src/lza_registry/                                     # Central service for registering LZA customers and installations.
 ├── api.py                                                    # Administrator endpoints for registry lifecycle, jobs, snapshots, status, and change feeds.
-├── auth.py                                                   # Administrator bearer-token configuration and authentication.
+├── auth.py                                                   # Administrator password bootstrap and cookie-backed web sessions.
 ├── changes.py                                                # Derive and page generation-scoped observed changes from snapshot history.
 ├── db.py                                                     # PostgreSQL connection and request-scoped sessions.
 ├── intake.py                                                 # Validate and append customer-centric v2 snapshots.

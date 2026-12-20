@@ -2,9 +2,9 @@
 
 import argparse
 import json
-import os
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from getpass import getpass
 from uuid import uuid4
 
 import httpx2
@@ -150,12 +150,12 @@ def loopback_url(value: str) -> httpx2.URL:
     try:
         url = httpx2.URL(value)
     except httpx2.InvalidURL:
-        raise DemoError("Supply a valid loopback HTTP or HTTPS URL with --url.") from None
-    if url.scheme not in {"http", "https"} or url.host not in {"127.0.0.1", "localhost", "::1"}:
-        raise DemoError("--url must use HTTP or HTTPS with 127.0.0.1, localhost, or [::1].")
+        raise DemoError("Supply a valid loopback HTTPS URL with --url.") from None
+    if url.scheme != "https" or url.host not in {"127.0.0.1", "localhost", "::1"}:
+        raise DemoError("--url must use HTTPS with 127.0.0.1, localhost, or [::1].")
     if url.userinfo or url.query or url.fragment:
         raise DemoError("--url must be a base URL without credentials, a query, or a fragment.")
-    return url.copy_with(host="127.0.0.1") if url.host == "localhost" else url
+    return url
 
 
 def require_success(response: httpx2.Response, action: str) -> None:
@@ -267,8 +267,7 @@ def close_demo(client: httpx2.Client, customer_id: str) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default="http://127.0.0.1:8081", help="Loopback registry base URL")
-    parser.add_argument("--token-env", default="REGISTRY_ADMIN_TOKEN", help="Token variable name")
+    parser.add_argument("--url", default="https://localhost:8081", help="Loopback registry base URL")
     parser.add_argument("--customer-id", help="Customer ID (randomly generated unless supplied)")
     parser.add_argument(
         "--close", action="store_true", help="Close the customer's active generation"
@@ -278,31 +277,32 @@ def main() -> None:
         parser.error("--customer-id is required with --close")
     customer_id = args.customer_id or f"demo-{uuid4().hex[:8]}"
     stack_id = STACK_ID.rsplit("/", 1)[0] + f"/{uuid4()}"
-    token = os.environ.get(args.token_env)
-    if not token:
-        parser.error(f"Set {args.token_env} to the local registry administrator token and rerun.")
-    if not token.isascii() or not token.isprintable() or any(char.isspace() for char in token):
-        parser.error(
-            "The administrator token must contain only printable non-space ASCII characters."
-        )
+    password = getpass("Administrator password: ")
+    username = input("Administrator username: ").strip()
 
     def redact(message: str) -> str:
-        return message.replace(token, "[redacted]").replace(json.dumps(token)[1:-1], "[redacted]")
+        return message.replace(password, "[redacted]") if password else message
 
     try:
         url = loopback_url(args.url)
         with httpx2.Client(
             base_url=url,
-            headers={"Authorization": f"Bearer {token}"},
+            headers={"X-Registry-CSRF": "1"},
             trust_env=False,
             follow_redirects=False,
             timeout=10,
         ) as client:
-            if args.close:
-                result = close_demo(client, customer_id)
-            else:
-                snapshots = build_snapshots(customer_id, stack_id, datetime.now(UTC))
-                result = seed_demo(client, customer_id, stack_id, snapshots)
+            login = client.post("api/v1/auth/login", json={"username": username, "password": password})
+            if not login.is_success:
+                raise DemoError("Sign-in failed.")
+            try:
+                if args.close:
+                    result = close_demo(client, customer_id)
+                else:
+                    snapshots = build_snapshots(customer_id, stack_id, datetime.now(UTC))
+                    result = seed_demo(client, customer_id, stack_id, snapshots)
+            finally:
+                client.post("api/v1/auth/logout")
     except DemoError as error:
         raise SystemExit(redact(str(error))) from None
     except httpx2.RequestError:

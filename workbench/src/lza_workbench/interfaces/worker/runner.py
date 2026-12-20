@@ -185,6 +185,7 @@ def run_worker() -> None:
     }
     try:
         with httpx2.Client(
+            trust_env=config.registry_url.scheme == "https",
             base_url=f"{str(config.registry_url).rstrip('/')}/api/v1/worker/jobs/",
             headers={"Authorization": f"Bearer {secret}"},
             verify=True,

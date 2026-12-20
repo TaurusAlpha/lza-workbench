@@ -8,8 +8,6 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from lza_registry.main import app
-
 CUSTOMERS = "/api/v1/customers"
 TARGET = {
     "expected_management_account_id": "012345678901",
@@ -39,20 +37,8 @@ def create_generation(client: TestClient, customer_id: str) -> dict:
     return next(row for row in response.json() if row["status"] == "ACTIVE")
 
 
-@pytest.mark.parametrize("token", [None, "x" * 23])
-def test_startup_rejects_missing_or_short_token(
-    monkeypatch: pytest.MonkeyPatch, token: str | None
-) -> None:
-    if token is None:
-        monkeypatch.delenv("REGISTRY_ADMIN_TOKEN", raising=False)
-    else:
-        monkeypatch.setenv("REGISTRY_ADMIN_TOKEN", token)
-    with pytest.raises(RuntimeError, match="REGISTRY_ADMIN_TOKEN"), TestClient(app):
-        pass
-
-
 def test_health_and_admin_authentication(client: TestClient) -> None:
-    client.headers.clear()
+    client.cookies.clear()
     assert client.get("/healthz").json() == {"status": "ok"}
     endpoints = [
         ("POST", CUSTOMERS),
@@ -66,7 +52,6 @@ def test_health_and_admin_authentication(client: TestClient) -> None:
     for method, path in endpoints:
         response = client.request(method, path)
         assert response.status_code == 401
-        assert response.headers["WWW-Authenticate"] == "Bearer"
 
     invalid_token = "incorrect-administrator-token"
     response = client.get(CUSTOMERS, headers={"Authorization": f"Bearer {invalid_token}"})

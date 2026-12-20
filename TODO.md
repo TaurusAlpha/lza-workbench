@@ -44,7 +44,6 @@ are identified explicitly in their reference sections.
 
 ### Registry
 
-- `lza registry publish`
 - `lza worker register`, `lza worker bind`, `lza worker run`
 
 ## Command Reference and Feature Work
@@ -256,10 +255,6 @@ Future work:
   Control Tower context. Decide what information is useful and where it belongs relative to the
   Overview before implementation.
 
-### `lza registry publish`
-
-Publish a verified status snapshot for the current workspace. Use `--dry-run` to print JSON.
-
 ## Central Customer Registry
 
 Implemented registry work:
@@ -276,14 +271,11 @@ Implemented registry work:
   from remote locators and omit local paths.
 - [x] Link a workspace to the registry using only the registry URL and `customer_id`. Keep tokens
   and secrets out of `lza-workspace.yaml`.
-- [x] Load the registry administrator API token from the environment or a local credential file
-  outside the workspace and repository. Never persist the token in workspace files.
 - [x] Verify the local AWS account and region before collection, capture
   `collection_started_at` before the first resource read, and collect without workspace state
   writes.
 - [x] Publish v2 snapshots to
-  `POST /api/v1/customers/{customer_id}/snapshots` over outbound HTTPS using the administrator
-  bearer token. Surface target, clock, and generation conflicts with actionable guidance.
+  `POST /api/v1/worker/jobs/{job_id}/snapshot` over outbound HTTPS under an authenticated worker lease. Surface target, clock, and generation conflicts with actionable guidance.
 - [x] Scaffold the FastAPI service in `backend/` and run it locally with PostgreSQL using Docker
   Compose. Store customers, generations, and snapshots.
 - [x] Add append-only snapshot storage to the registry.
@@ -335,6 +327,22 @@ Implemented registry work:
 - [x] Implement approved successor onboarding, job receipts, administrative access policy and
   focused greenfield cleanup. The disposable PostgreSQL, focused Workbench and frontend suites
   passed. See the [Phase 0.2 checkpoint](docs/phase-0.2-checkpoint.md).
+
+### Web authentication (Phase 0.3)
+
+- [x] Bootstrap a single administrator with an Argon2id password and use server-side Web sessions.
+- [x] Remove shared administrator credentials and the direct Workbench Registry publication command.
+- [ ] Verify bootstrap, reload, expiration, logout, worker enrollment and job execution over HTTPS.
+
+Future work:
+
+- [ ] Multi-user management.
+- [ ] Admin and Engineer roles.
+- [ ] Invitation-based registration.
+- [ ] Password management and recovery through Web UI.
+- [ ] Worker ownership.
+- [ ] Personal API keys.
+- [ ] SSO.
 
 ### Planned worker operations
 

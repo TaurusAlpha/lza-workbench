@@ -3,64 +3,62 @@
 The registry is a standalone FastAPI service for registering customers and retaining internal
 installation generations, snapshots, workers, access controls and publication jobs. Open [http://127.0.0.1:8081](http://127.0.0.1:8081) for
 the registry UI.
-Paste `REGISTRY_ADMIN_TOKEN` to sign in. Reloading the page clears the token.
+Sign in with the bootstrapped administrator account. The session survives reload.
 Interactive API documentation is available at [http://127.0.0.1:8081/docs](http://127.0.0.1:8081/docs).
 
 ## How this relates to the lza tool
 
-The `lza` tool runs AWS operations on the engineer's machine and sends observations to the
-registry through `lza registry publish`. Registry Contract v2 is customer-centric and tracks
-reinstallations as internal generations. The Workbench publisher and frontend use the same
-customer-centric contract. Customer detail also queues **Publish status now** for a
-[local HTTPS worker](../workbench/README.md#local-worker). The consolidated `0001_registry` revision creates the fresh schema. See the [job API](../docs/job-execution-design.md#11-the-first-slice-framework--statuspublish).
-See the [component map](../docs/FILE-ARCHITECTURE.md).
+Workbench runs AWS operations on the engineer's machine. Customer detail queues **Publish status now**
+for a [local HTTPS worker](../workbench/README.md#local-worker). Registry Contract v2 keeps generation
+history under each customer. The consolidated `0001_registry` revision creates the fresh schema.
 
 ## Start locally
 
-From the repository root, run `make up`. The build generates a private `deploy/.env` with
-random local credentials if the file is missing. Use `make down` to stop the stack and retain
-its data, `make front` or `make back` to rebuild and restart the `server` container without resetting
-data, and `make reset` when you intentionally want to wipe the local database volume and regenerate
-`deploy/.env` credentials.
-
-During greenfield development, schema changes stay consolidated in the single `0001_registry`
-baseline. Normal startup runs `alembic upgrade head` and never automatically resets the database.
-If an existing local database references a removed Alembic revision, startup fails with guidance to
-run `make reset` (or inspect/restore the database if data must be kept). Running `make reset`
-invalidates existing worker credentials and requires re-enrollment.
-
-For Phase 0.2, use a fresh database. The Alembic revisions define a unique management account and
-a durable block per worker and customer. In **Workers**, create registrations and manage access as
-needed. Connected init grants customer access automatically after successful local adoption. Place the registry behind a trusted HTTPS endpoint
-for worker use. See [local setup and enrollment](../workbench/README.md#local-worker).
-
-To run Compose directly from `deploy/`, copy `.env.example` to `.env` if needed and fill in
-`POSTGRES_PASSWORD` and `REGISTRY_ADMIN_TOKEN`. Run `openssl rand -hex 24` separately for each
-value. Keep `.env` private and outside version control.
+Run from the repository root on a fresh local stack:
 
 ```sh
-docker compose up --build --wait
-curl --fail http://127.0.0.1:8081/healthz
+make up
+make bootstrap-admin
 ```
 
-Compose waits for PostgreSQL, then applies the Alembic migrations before starting the API.
-PostgreSQL data persists in a named volume. The API and PostgreSQL are published on loopback
-ports 8081 and 5433 by default. Set `REGISTRY_PORT` or `POSTGRES_PORT` to change the host ports.
-The service uses `DATABASE_URL`, which Compose defaults to its local PostgreSQL instance.
-Use a `postgresql+psycopg://` URL and percent-encode reserved characters in the password.
+Enter a username and a password of at least 16 characters at the interactive prompts. The
+password is entered twice without echo. Bootstrap refuses to replace an existing administrator.
+For a local development Registry, run `make bootstrap-admin DEV_SHORT_PASSWORD=1` to allow a
+short password. This option also works with `make reset DEV_SHORT_PASSWORD=1`.
+Use `make down` to stop the stack, or `make front` / `make back` to rebuild it. Normal startup
+applies the Alembic baseline and preserves data and credentials.
 
-Administrator API routes require the administrator bearer token. Worker routes use a single-use
-enrollment token for registration and an individual worker bearer for subsequent calls. The service refuses to start
-if `REGISTRY_ADMIN_TOKEN` is missing or shorter than 24 characters.
+The default HTTP listener is loopback only. Use a trusted HTTPS endpoint for remote browser access. Workers accept HTTP for development and HTTPS when available. HTTP exposes worker credentials on the network. Keep the frontend and API on the same origin. The loopback browser must
+support Secure cookies on its local development origin.
 
-To run the API directly with uv, supply `REGISTRY_ADMIN_TOKEN` and a host-reachable
-`DATABASE_URL` in the environment, then run from this directory:
+The private Compose environment file contains the PostgreSQL password. The Phase 0.3 schema is a
+fresh baseline without a transition for earlier databases. A database already stamped
+`0001_registry` before Phase 0.3 does not gain the authentication tables by restarting or
+rebuilding the server. Startup and bootstrap report the missing tables. Use a separate fresh
+database if the existing data must be kept. `make reset` explicitly destroys the
+local Registry volume after confirmation, regenerates the PostgreSQL password, starts the stack,
+prompts for a new administrator and reinstalls the CLI. Old sessions and worker credentials become
+invalid. Workers must re-enroll. If you exit at bootstrap, rerun `make bootstrap-admin`.
+
+For a directly started backend, set `DATABASE_URL` to a fresh PostgreSQL database, then run from
+`backend/`:
 
 ```sh
 uv sync --locked
 uv run alembic upgrade head
+uv run python -m lza_registry.auth
 uv run uvicorn lza_registry.main:app --host 127.0.0.1 --port 8081
 ```
+
+## Authentication
+
+- `POST /api/v1/auth/login` accepts username and password. Password hashes use Argon2id.
+- `GET /api/v1/auth/session` reads the eight-hour session.
+- `POST /api/v1/auth/logout` revokes the session and clears its Secure, HttpOnly, SameSite=Strict cookie.
+- Unsafe administrator requests and login require `X-Registry-CSRF: 1`. Cross-origin browser
+  requests are rejected. Eight failed sign-ins in a 15-minute window temporarily block login.
+- Worker enrollment and scoped worker bearer credentials are independent of Web sessions.
+  Workers have no administrative access.
 
 ## Develop the Registry frontend
 
@@ -93,28 +91,7 @@ Connected init is the standard onboarding flow. The administrative endpoint rema
 creates a customer and its first unbound active generation in one request. Use the
 [acceptance runbook](../docs/phase-0-acceptance.md) for current onboarding and worker checks.
 
-```sh
-curl --fail-with-body http://127.0.0.1:8081/api/v1/customers \
-  -H 'Authorization: Bearer <administrator-bearer-token>' \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "id": "comm-it-test",
-    "display_name": "Comm-IT Test",
-    "expected_management_account_id": "123456789012",
-    "expected_home_region": "eu-west-1",
-    "expected_installer_stack_name": "AWSAccelerator-InstallerStack"
-  }'
-```
-
-Read the internal generation IDs and customer status with:
-
-```sh
-curl --fail-with-body http://127.0.0.1:8081/api/v1/customers/comm-it-test/generations \
-  -H 'Authorization: Bearer <administrator-bearer-token>'
-
-curl --fail-with-body http://127.0.0.1:8081/api/v1/customers/comm-it-test/status \
-  -H 'Authorization: Bearer <administrator-bearer-token>'
-```
+Use **Register manually** on the Customers page to register through this administrative path.
 
 Close a specific generation with `POST /api/v1/customers/{customer_id}/generations/{generation_id}/close`
 and a required reason. A later eligible live snapshot opens a successor generation as needed.
@@ -139,19 +116,16 @@ or `GET /api/v1/changes` for the registry-wide feed. Both accept `limit` and `of
 registry-wide feed also accepts `customer_id`, `generation_id`, `severity`, and `since` (a
 timezone-aware timestamp compared with snapshot receipt time).
 
+The authenticated customer History view displays observed changes. For synthetic demo data,
+start a trusted HTTPS loopback endpoint and run from the repository root:
+
 ```sh
-curl --fail-with-body \
-  -H 'Authorization: Bearer <administrator-bearer-token>' \
-  '<registry-url>/api/v1/customers/<customer-id>/generations/<generation-id>/changes?limit=20'
+uv --directory backend run python scripts/demo_changes.py --url https://localhost:8443
 ```
 
-Changes are detected only when a snapshot is published, so detection is as fresh as the last
-`lza registry publish`.
-
-**Demo data for Observed Changes.** With the local registry running and `REGISTRY_ADMIN_TOKEN`
-exported, run `uv --directory backend run python scripts/demo_changes.py` from the repository root.
-It creates a random customer ID by default. Supply `--customer-id <id>` to choose one, and use
-`--close --customer-id <id>` to close that customer's active generation.
+Enter the administrator credentials when prompted. The script signs in using the same Web session
+API and signs out afterward. It creates a random customer ID by default. Use
+`--close --customer-id <id>` only to close the synthetic demo generation.
 
 ## Run checks
 
@@ -166,4 +140,4 @@ REGISTRY_TEST_POSTGRES_URL="postgresql+psycopg://registry:$POSTGRES_PASSWORD@127
 ```
 
 The test URL must target the PostgreSQL maintenance database `postgres` with permission to
-create databases. Pytest creates and drops its own temporary database for each test session.
+create databases. Pytest creates and drops its own temporary database for each test.

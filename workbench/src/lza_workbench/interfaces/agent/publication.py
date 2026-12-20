@@ -12,8 +12,7 @@ from lza_workbench.errors import LzaError
 from lza_workbench.infrastructure.aws.session import resolve_aws_execution_context
 from lza_workbench.status.observer import get_root_status_workflow
 from lza_workbench.status.publication import PublicationSnapshot, project_publication_snapshot
-from lza_workbench.workspace.context import WorkspaceContext, load_workspace_context
-from lza_workbench.workspace.registry_credentials import load_registry_token
+from lza_workbench.workspace.context import WorkspaceContext
 from lza_workbench.workspace.target_verification import verify_customer_aws_context
 
 
@@ -52,11 +51,11 @@ _CONFLICT_GUIDANCE = {
         "administrator to review the generation lifecycle if it is unexpected."
     ),
     "STALE_GENERATION_OBSERVATION": (
-        "This collection overlaps a generation boundary. Run lza registry publish again to collect "
+        "This collection overlaps a generation boundary. Request publication again to collect "
         "fresh observations after the boundary."
     ),
     "STALE_BINDING_OBSERVATION": (
-        "A newer installer observation is already recorded. Run lza registry publish again to "
+        "A newer installer observation is already recorded. Request publication again to "
         "collect fresh live evidence."
     ),
     "NO_ACTIVE_GENERATION": (
@@ -98,12 +97,13 @@ def _snapshot_conflict_message(detail: str) -> str:
 def _send_snapshot(url: str, snapshot_json: str, token: SecretStr, *, lease_token: str | None = None) -> None:
     secret = token.get_secret_value()
     if not secret or not secret.isascii() or any(not char.isprintable() or char.isspace() for char in secret):
-        raise RegistryAuthenticationError("Registry token is invalid. Check LZA_REGISTRY_TOKEN or the credential file.")
+        raise RegistryAuthenticationError("Registry token is invalid. Check worker enrollment.")
     headers = {"Authorization": f"Bearer {secret}", "Content-Type": "application/json"}
     if lease_token is not None:
         headers["X-Worker-Lease"] = lease_token
     try:
         with httpx2.Client(
+            trust_env=url.startswith("https://"),
             verify=True, follow_redirects=False, timeout=httpx2.Timeout(15.0, connect=5.0)
         ) as client:
             response = client.post(
@@ -118,7 +118,7 @@ def _send_snapshot(url: str, snapshot_json: str, token: SecretStr, *, lease_toke
     if 200 <= code < 300:
         return
     if code in {401, 403}:
-        raise RegistryAuthenticationError("Registry denied access. Check the administrator API token and its permissions.")
+        raise RegistryAuthenticationError("Registry denied access. Check the worker enrollment and permissions.")
     if code == 404:
         raise RegistryCustomerNotFound(
             "Customer was not found. Register it in the registry first and verify registry.customer_id."
@@ -173,23 +173,7 @@ def collect_snapshot(workspace: WorkspaceContext) -> PublicationSnapshot:
         raise LzaError("Cannot publish the status snapshot. Check workspace metadata and the reported deployment status.") from None
 
 
-def send_snapshot(workspace: WorkspaceContext, snapshot: PublicationSnapshot, token: SecretStr) -> None:
-    link = workspace.config.registry
-    assert link is not None
-    url = f"{str(link.url).rstrip('/')}/api/v1/customers/{link.customer_id}/snapshots"
-    _send_snapshot(url, snapshot.model_dump_json(), token)
-
-
 def send_worker_snapshot(
     url: str, snapshot: PublicationSnapshot, token: SecretStr, lease_token: str
 ) -> None:
     _send_snapshot(url, snapshot.model_dump_json(), token, lease_token=lease_token)
-
-
-def publish_workspace_snapshot(*, dry_run: bool = False) -> str | None:
-    workspace = load_workspace_context(include_state=False)
-    snapshot = collect_snapshot(workspace)
-    if dry_run:
-        return snapshot.model_dump_json(indent=2)
-    send_snapshot(workspace, snapshot, load_registry_token(workspace.workspace_dir))
-    return None

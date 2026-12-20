@@ -18,13 +18,26 @@ type RecentChanges = components['schemas']['ChangesPage'];
 const RECENT_CHANGES_WINDOW = 7 * 24 * 60 * 60 * 1000;
 const registryQueryOptions = { retry: false, refetchOnWindowFocus: false } as const;
 
-function SignIn({ onSubmit, rejected = false }: { onSubmit: (token: string) => void; rejected?: boolean }) {
-  function submit(event: FormEvent<HTMLFormElement>) {
+function SignIn({ onSubmit, expired }: { onSubmit: () => void; expired?: boolean }) {
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const token = String(new FormData(event.currentTarget).get('token') ?? '').trim();
-    if (token) {
-      event.currentTarget.reset();
-      onSubmit(token);
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const username = String(fields.get('username') ?? '').trim();
+    const password = String(fields.get('password') ?? '');
+    form.reset();
+    setError('');
+    setPending(true);
+    try {
+      await postRegistry('/api/v1/auth/login', { username, password });
+      onSubmit();
+    } catch (cause) {
+      setError(cause instanceof Unauthorized ? 'Sign-in failed.' :
+        cause instanceof Error ? cause.message : 'Unable to sign in.');
+    } finally {
+      setPending(false);
     }
   }
   return (
@@ -32,14 +45,10 @@ function SignIn({ onSubmit, rejected = false }: { onSubmit: (token: string) => v
       <section className="signin-card">
         <h1>Sign in to the registry</h1>
         <form onSubmit={submit}>
-          <PasswordInput
-            name="token"
-            label="Administrator token"
-            autoComplete="off"
-            required
-            error={rejected ? 'The registry rejected this token. Enter a valid administrator token.' : undefined}
-          />
-          <Button type="submit" fullWidth mt="lg">Sign in</Button>
+          <TextInput name="username" label="Username" autoComplete="username" required />
+          <PasswordInput mt="md" name="password" label="Password" autoComplete="current-password" required />
+          {(error || expired) && <Alert mt="md" color="red">{error || 'Your session expired. Sign in again.'}</Alert>}
+          <Button type="submit" loading={pending} fullWidth mt="lg">Sign in</Button>
         </form>
       </section>
     </main>
@@ -73,21 +82,21 @@ function customerHash(id: string) {
 const MIN_WIDTH = 240;
 const MAX_WIDTH = 460;
 
-function CustomerWorkspace({ token, route, onUnauthorized }: {
-  token: string;
+function CustomerWorkspace({ route, collapsed, onExpandSidebar, onUnauthorized }: {
   route: Exclude<Route, { page: 'workers' }>;
+  collapsed: boolean;
+  onExpandSidebar: () => void;
   onUnauthorized: () => void;
 }) {
   const customerId = route.page === 'customers' ? route.customerId : undefined;
   const client = useQueryClient();
   const [search, setSearch] = useState('');
   const [width, setWidth] = useState(300);
-  const [collapsed, setCollapsed] = useState(false);
   const [registrationOpen, setRegistrationOpen] = useState(false);
   const customers = useQuery({
     ...registryQueryOptions,
     queryKey: ['customers'],
-    queryFn: ({ signal }) => readRegistry<Customers>('/api/v1/customers', token, signal),
+    queryFn: ({ signal }) => readRegistry<Customers>('/api/v1/customers', signal),
   });
   const recent = useQuery({
     ...registryQueryOptions,
@@ -95,11 +104,11 @@ function CustomerWorkspace({ token, route, onUnauthorized }: {
     queryFn: ({ signal }) => {
       const since = new Date(Date.now() - RECENT_CHANGES_WINDOW).toISOString();
       const params = new URLSearchParams({ since, limit: '200' });
-      return readRegistry<RecentChanges>(`/api/v1/changes?${params}`, token, signal);
+      return readRegistry<RecentChanges>(`/api/v1/changes?${params}`, signal);
     },
   });
   const registration = useMutation({
-    mutationFn: (body: CustomerCreate) => postRegistry<Customer>('/api/v1/customers', token, body),
+    mutationFn: (body: CustomerCreate) => postRegistry<Customer>('/api/v1/customers', body),
     onSuccess: async (customer) => {
       await client.cancelQueries({ queryKey: ['customers'] });
       client.setQueryData<Customers>(['customers'], (previous) => [
@@ -149,7 +158,7 @@ function CustomerWorkspace({ token, route, onUnauthorized }: {
       onSuccess: (customer) => {
         setRegistrationOpen(false);
         setSearch('');
-        setCollapsed(false);
+        onExpandSidebar();
         window.location.hash = customerHash(customer.id);
       },
     });
@@ -161,15 +170,12 @@ function CustomerWorkspace({ token, route, onUnauthorized }: {
 
   return (
     <div className="workspace">
-      <aside className="customer-sidebar" aria-label="Customer sidebar" style={{ width: collapsed ? undefined : width }}>
+      <aside id="customer-sidebar" className="customer-sidebar" aria-label="Customer sidebar"
+        style={{ width }} hidden={collapsed}>
         <div className="sidebar-heading">
-          {!collapsed && <h2>Customers</h2>}
-          <Button variant="subtle" size="compact-sm" aria-expanded={!collapsed}
-            aria-controls="sidebar-content" onClick={() => setCollapsed(!collapsed)}>
-            {collapsed ? 'Show customers' : 'Collapse'}
-          </Button>
+          <h2>Customers</h2>
         </div>
-        <div id="sidebar-content" className="sidebar-content" hidden={collapsed}>
+        <div className="sidebar-content">
           <TextInput aria-label="Search customers by name, ID, or home region"
             placeholder="Search name, ID, or region" value={search}
             onChange={(event) => setSearch(event.currentTarget.value)} size="sm" />
@@ -216,7 +222,7 @@ function CustomerWorkspace({ token, route, onUnauthorized }: {
       </aside>
       {!collapsed && (
         <div className="sidebar-resizer" role="separator" tabIndex={0} aria-label="Resize customer sidebar"
-          aria-controls="sidebar-content" aria-orientation="vertical"
+          aria-controls="customer-sidebar" aria-orientation="vertical"
           aria-valuemin={MIN_WIDTH} aria-valuemax={MAX_WIDTH} aria-valuenow={width}
           onPointerDown={(event) => {
             if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
@@ -241,7 +247,7 @@ function CustomerWorkspace({ token, route, onUnauthorized }: {
       )}
       <div className="workspace-detail" key={customerId ?? route.page}>
         {selected ? (
-          <CustomerDetail customer={selected} token={token}
+          <CustomerDetail customer={selected}
             onBack={() => { window.location.hash = customersHash; }} onUnauthorized={onUnauthorized} />
         ) : (
           <main className="dashboard">
@@ -297,11 +303,12 @@ function CustomerWorkspace({ token, route, onUnauthorized }: {
   );
 }
 
-type Session = { token: string; client: QueryClient };
+type Session = { client: QueryClient };
 
 export function Registry() {
   const [{ session, rejected }, setAuth] = useState<{ session?: Session; rejected?: boolean }>({});
   const [route, setRoute] = useState(readRoute);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const { colorScheme, toggleColorScheme } = useMantineColorScheme();
 
   useEffect(() => {
@@ -311,8 +318,37 @@ export function Registry() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  function signIn(token: string) {
-    setAuth({ session: { token, client: new QueryClient() } });
+  const [checking, setChecking] = useState(true);
+  const [sessionError, setSessionError] = useState('');
+  const [signingOut, setSigningOut] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    readRegistry('/api/v1/auth/session', controller.signal)
+      .then(() => setAuth({ session: { client: new QueryClient() } }))
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted && !(error instanceof Unauthorized)) {
+          setSessionError('Unable to check the current session.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setChecking(false);
+      });
+    return () => controller.abort();
+  }, []);
+
+  async function signOut() {
+    setSigningOut(true);
+    setSessionError('');
+    try {
+      await postRegistry('/api/v1/auth/logout');
+      setAuth({});
+    } catch (error) {
+      if (error instanceof Unauthorized) setAuth({});
+      else setSessionError('Unable to sign out. Try again.');
+    } finally {
+      setSigningOut(false);
+    }
   }
 
   const onUnauthorized = useCallback(() => {
@@ -322,6 +358,15 @@ export function Registry() {
   return (
     <>
       <header className="masthead">
+        {session && !checking && route.page !== 'workers' && (
+          <Button variant="subtle" color="gray" size="compact-sm"
+            aria-label={sidebarCollapsed ? 'Show customer sidebar' : 'Hide customer sidebar'}
+            title={sidebarCollapsed ? 'Show customer sidebar' : 'Hide customer sidebar'}
+            aria-expanded={!sidebarCollapsed} aria-controls="customer-sidebar"
+            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}>
+            <span className="sidebar-toggle-icon" aria-hidden="true" />
+          </Button>
+        )}
         <span className="brand">LZA Workbench</span>
         {session && (
           <nav className="masthead-nav" aria-label="Main navigation">
@@ -343,20 +388,25 @@ export function Registry() {
           {session && (
             <>
               <Badge variant="default">Administrator</Badge>
-              <Button variant="subtle" size="compact-sm" onClick={() => setAuth({})}>Sign out</Button>
+              <Button variant="subtle" size="compact-sm" loading={signingOut} onClick={() => void signOut()}>Sign out</Button>
             </>
           )}
         </div>
       </header>
-      {session ? (
+      {sessionError && <Alert color="red">{sessionError}</Alert>}
+      {checking ? <Loader aria-label="Checking session" /> : session ? (
         <QueryClientProvider client={session.client}>
           {route.page === 'workers' ? (
-            <Workers token={session.token} onUnauthorized={onUnauthorized} />
+            <Workers onUnauthorized={onUnauthorized} />
           ) : (
-            <CustomerWorkspace token={session.token} route={route} onUnauthorized={onUnauthorized} />
+            <CustomerWorkspace route={route} collapsed={sidebarCollapsed}
+              onExpandSidebar={() => setSidebarCollapsed(false)} onUnauthorized={onUnauthorized} />
           )}
         </QueryClientProvider>
-      ) : <SignIn rejected={rejected} onSubmit={signIn} />}
+      ) : <SignIn expired={rejected} onSubmit={() => {
+        setSessionError('');
+        setAuth({ session: { client: new QueryClient() } });
+      }} />}
     </>
   );
 }

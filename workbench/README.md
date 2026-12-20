@@ -140,7 +140,6 @@ The table lists the flags most useful to remember, not every available option. R
 | `lza worker register` | Redeem a worker enrollment token at a hidden prompt. | `--registry-url` |
 | `lza worker bind` | Bind the workspace customer to the local worker. | `--workspace-dir` |
 | `lza worker run` | Poll for status publication jobs. | |
-| `lza registry publish` | Publish a verified workspace status snapshot. | `--dry-run` |
 | `lza status` | Show the overall workspace and deployment status. | — |
 | `lza status installer` | Show detailed installer status. Alias: `lza installer status`. | — |
 | `lza status config` | Show local/remote configuration and pipeline status. Alias: `lza config status`. | — |
@@ -199,32 +198,10 @@ credential source with `aws.role_arn`.
 The optional `aws.account_id` acts as a safety guard: AWS-mutating operations stop when STS resolves
 a different account.
 
-## Publishing to the Registry
-
-Use the [standalone registry](../backend/README.md) to register a customer, then add its customer ID
-and the registry URL to `lza-workspace.yaml`.
-
-```yaml
-registry:
-  url: https://registry.example.com
-  customer_id: example-customer
-```
-
-Set `aws.account_id` and `aws.region` to the registered customer's management account and home
-region. Run `lza registry publish --dry-run` from the workspace to verify the AWS context and print
-the v2 JSON snapshot. Run `lza registry publish` to send it using the registry credentials below.
-
-## Registry Credentials
-
-Keep the registry administrator token in `LZA_REGISTRY_TOKEN` or in the per-user UTF-8 file
-`~/.config/lza-workbench/registry-token` outside the workspace and repository. The environment
-variable takes precedence when non-empty. Store only the token in the file and use mode `0600`.
-Workbench refuses files with group or other permissions and refuses symbolic links to token files.
-
 ## Local worker
 
-Use a trusted HTTPS Registry with the Phase 0.2 schema on a fresh database. The default loopback
-HTTP server needs a TLS endpoint for worker use. Authenticate externally with an AWS profile that
+HTTP is supported for development and HTTPS remains supported. Local development can use
+`http://127.0.0.1:8081` when the worker runs on the Registry machine. Authenticate externally with an AWS profile that
 has observation and configuration-read permissions. See the [acceptance runbook](../docs/phase-0-acceptance.md).
 Note: running `make reset` destroys the local Registry database and invalidates existing worker
 credentials, requiring re-enrollment.
@@ -259,7 +236,7 @@ the full target and effective AWS identity.
 To replace a credential, select **Revoke worker**, confirm, and select **New enrollment token**.
 Stop the original process, register again against the same registry and restart. Re-enrollment
 preserves the registry worker ID and customer assignments. The local register command preserves
-bindings for that registry. Standalone `lza registry publish` continues to use administrator credentials.
+bindings for that registry. Request publication from customer detail in the Web UI.
 
 The worker polls every 3–5 seconds when idle and processes one job at a time. Ctrl+C or SIGTERM
 stops polling after the current job. If a job is interrupted, check snapshot history before
@@ -267,7 +244,7 @@ requesting a fresh publication. An upload already accepted by the registry remai
 
 ## Adopt an existing deployment with connected init
 
-Use a registered worker and a trusted HTTPS Registry. On each engineer's machine, authenticate to
+Use a registered worker with the development Registry URL. On each engineer's machine, authenticate to
 AWS externally and run with a local profile and the deployment's home region. For example:
 
 ```sh

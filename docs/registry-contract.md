@@ -6,9 +6,10 @@ The public API identity is `customer_id`. The unique onboarding match key is the
 account ID. Both publication paths accept `schema_version: 2` and `customer_id`. Generation assignment
 is resolved at intake. Workbench verifies account and region before collecting.
 
-- Direct CLI publication posts to `/api/v1/customers/{customer_id}/snapshots` with the administrator
-  bearer. It requires HTTPS except on loopback. `--dry-run` prints JSON locally.
-- A worker posts to `/api/v1/worker/jobs/{job_id}/snapshot` over HTTPS with its worker bearer
+- The administrator snapshot API at `/api/v1/customers/{customer_id}/snapshots` requires a Web
+  session and CSRF header. It remains available for controlled intake such as synthetic demo
+  data. Workbench publication uses the job endpoint.
+- A worker posts to `/api/v1/worker/jobs/{job_id}/snapshot` with its worker bearer
   and the `X-Worker-Lease` header. The server checks a running job, lease ownership and the
   worker's current customer access.
 
@@ -107,7 +108,7 @@ The generation route and registry-wide `/api/v1/changes` feed are paginated newe
 filters include customer, generation, severity, and receipt-time `since`. Existing change
 classification, settled-state handling, actor attribution, and receipt-time presentation remain
 unchanged. Changes are detected only when a snapshot is published, so freshness is bounded by the
-last accepted CLI or worker publication.
+last accepted snapshot.
 
 ## Greenfield development policy
 
@@ -122,7 +123,7 @@ does not reset or modify any existing database.
 ## Workbench, frontend and onboarding
 
 The Workbench workspace link contains only the registry URL and `customer_id`. The publisher
-projects the v2 snapshot and posts to `POST /api/v1/customers/{customer_id}/snapshots`. The frontend
+projects and posts the v2 snapshot through the worker job endpoint. The frontend
 uses customer IDs for navigation, shows active generation status on customer detail, and retains
 generation-specific snapshot and Observed Changes history. Customer registration and generation
 closure use the customer-centric API.

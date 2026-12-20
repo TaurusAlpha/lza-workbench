@@ -43,7 +43,8 @@ def registry_match(worker: WorkerConfig, target: dict[str, str], *, check_only: 
         raise LzaError("Register this worker before running connected init.")
     url = f"{str(worker.registry_url).rstrip('/')}/api/v1/worker/onboard"
     try:
-        with httpx2.Client(verify=True, follow_redirects=False, timeout=15) as client:
+        with httpx2.Client(verify=True, follow_redirects=False, timeout=15,
+            trust_env=worker.registry_url.scheme == "https",) as client:
             response = client.post(
                 url,
                 headers={"Authorization": f"Bearer {worker.credential.get_secret_value()}"},

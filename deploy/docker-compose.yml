@@ -24,7 +24,6 @@ services:
       dockerfile: deploy/Dockerfile
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://registry:${POSTGRES_PASSWORD}@db:5432/registry}
-      REGISTRY_ADMIN_TOKEN: ${REGISTRY_ADMIN_TOKEN:?Set REGISTRY_ADMIN_TOKEN}
       REGISTRY_SNAPSHOT_STALE_HOURS: ${REGISTRY_SNAPSHOT_STALE_HOURS:-24}
     ports:
       - "127.0.0.1:${REGISTRY_PORT:-8081}:8081"

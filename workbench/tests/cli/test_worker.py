@@ -163,7 +163,7 @@ def test_register_uses_https_and_preserves_existing_bindings(bound, monkeypatch)
     client = httpx2.Client(transport=httpx2.MockTransport(respond))
     monkeypatch.setattr(httpx2, "Client", lambda **options: client)
     with pytest.raises(LzaError):
-        config.register("http://registry.example.test", enroll_token)
+        config.register("ftp://registry.example.test", enroll_token)
     with pytest.raises(LzaError):
         config.register("https://other.example.test", enroll_token)
     assert config.register(URL, enroll_token) == worker_id

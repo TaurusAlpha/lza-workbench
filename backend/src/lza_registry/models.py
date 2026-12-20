@@ -135,3 +135,21 @@ class WorkerCustomer(Base):
     )
 
     denied: Mapped[bool] = mapped_column(server_default=text("false"))
+
+
+class Administrator(Base):
+    __tablename__ = "administrator"
+    __table_args__ = (CheckConstraint("id = 1", name="single_administrator"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    username: Mapped[str]
+    password_hash: Mapped[str]
+    failed_attempts: Mapped[int] = mapped_column(server_default="0")
+    window_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WebSession(Base):
+    __tablename__ = "web_session"
+
+    credential_hash: Mapped[str] = mapped_column(primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

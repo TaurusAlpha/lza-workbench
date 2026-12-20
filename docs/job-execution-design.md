@@ -68,11 +68,11 @@ explicitly supplied. If findings clear, that guard permits apply.
 ### 4. Status reads can write local state or replace template files — **Confirmed**
 
 - **Exact local writes triggered by status endpoints/commands:**
-  1. **`.lza/state.json` write during root status (CLI and Local GUI):** `workbench/src/lza_workbench/status/observer.py:293-309` (`get_root_status_workflow`) updates installer stack and pipeline observations/attempts via `update_workspace_state` -> `_persist_live_observations` (`:60-180`) whenever `is_live`, `workspace_dir is not None`, and `.lza/state.json` exists, suppressing exceptions (`:308-309`). Triggered by Local GUI `GET /api/status` (`interfaces/web/status.py:245`, including 45-second auto-refresh) and CLI `lza status` (`interfaces/cli/status.py:187`). Not triggered by `lza registry publish` (`interfaces/agent/publication.py:97`), which passes `environment_target` with `workspace_dir=None`.
+  1. **`.lza/state.json` write during root status (CLI and Local GUI):** `workbench/src/lza_workbench/status/observer.py:293-309` (`get_root_status_workflow`) updates installer stack and pipeline observations/attempts via `update_workspace_state` -> `_persist_live_observations` (`:60-180`) whenever `is_live`, `workspace_dir is not None`, and `.lza/state.json` exists, suppressing exceptions (`:308-309`). Triggered by Local GUI `GET /api/status` (`interfaces/web/status.py:245`, including 45-second auto-refresh) and CLI `lza status` (`interfaces/cli/status.py:187`). Not triggered by worker publication (`interfaces/agent/publication.py:97`), which passes `environment_target` with `workspace_dir=None`.
   2. **Installer template download, version-mismatch backup & replacement, and in-place `SendAnonymizedData` rewrite during installer status (Local GUI only):** `interfaces/web/status.py:268` (`GET /api/status/installer`) calls `get_installer_parameters_schema(target_dir=target, all_fields=True)` with default `dry_run=False`. `workbench/src/lza_workbench/installer/initialize.py:101` calls `resolve_installer_template(..., dry_run=False)`. In `workbench/src/lza_workbench/installer/templates/retrieval.py:142-169, 172-190, 220-237` (when `source == "amazon"`), this downloads and writes a missing template (`:153, 80-81`), backs up and overwrites the existing template on version mismatch (`:162-165, 121-122`), and rewrites `SendAnonymizedData` in place (`:180-182, 228-237`).
   3. *(Related temp-file write on plan preview, CLI and Local GUI)*: `plan_installer_workflow` (`installer/plan.py:168`) passes `dry_run=True` (`mutate_in_place=False`), avoiding workspace mutation, but writes a modified template copy under `<tempdir>/lza-workbench-installer-templates/` (`retrieval.py:183-188`) when `SendAnonymizedData` differs.
 - **Pure read-only workflows (no local writes observed):** `get_installer_status_workflow`, `get_config_status_workflow`, `get_pipeline_snapshot_workflow`, `get_pipeline_diagnostics_workflow`.
-- **CLI comparison:** `lza status` performs write #1. `lza status installer` (`interfaces/cli/status.py:434-440`) does not call `get_installer_parameters_schema` and performs no writes. `lza status config` and `lza registry publish` perform no local writes.
+- **CLI comparison:** `lza status` performs write #1. `lza status installer` (`interfaces/cli/status.py:434-440`) does not call `get_installer_parameters_schema` and performs no writes. `lza status config` and worker publication perform no local writes.
 
 ### 5. Configuration push can succeed before pipeline start fails — **Confirmed**
 
@@ -222,7 +222,7 @@ preconditions. The read-only first slice requires neither mutation gate nor oper
   1. **Auto-scan a root directory for `lza-workspace.yaml` files on worker startup.**
   2. **Explicit local mapping file `~/.config/lza-workbench/worker.yaml` (mode `0600`) managed via `lza worker bind`.**
   3. **Store workspace paths on the central server.** (Rejected by settled constraints.)
-- **Recommendation & reason:** **Option 2 (`~/.config/lza-workbench/worker.yaml`, mode `0600`).** Multiple workspaces on disk can link to the same `customer_id`; explicit binding avoids ambiguous directory scans and keeps local paths and AWS profiles strictly off the server (matching `registry-token` permissions in `workspace/registry_credentials.py`).
+- **Recommendation & reason:** **Option 2 (`~/.config/lza-workbench/worker.yaml`, mode `0600`).** Multiple workspaces on disk can link to the same `customer_id`; explicit binding avoids ambiguous directory scans and keeps local paths and AWS profiles strictly off the server.
 - **Mapping & verification:**
   - `worker.yaml` stores `worker_id`, scoped `credential`, `registry_url`, `default_allowed_job_types[]`, and `customers: {customer_id: {workspace_dir, aws_profile?, role_arn?, allowed_job_types?}}`.
   - Before every AWS-touching job, the worker loads `lza-workspace.yaml`, checks `registry.customer_id == job.customer_id`, checks `aws.account_id == job.expected_management_account_id` and `aws.region == job.expected_home_region`, resolves `AwsExecutionContext`, and calls `verify_customer_aws_context()` (`workspace/target_verification.py`).
@@ -252,7 +252,7 @@ enables permitted mutating capabilities locally. Credentials and mappings use re
 Current worker credentials are revocable and scoped to worker identity, authorized customers, and
 `status.publish`. Worker job operations verify identity, current customer authorization and
 lease ownership. Snapshot intake uses a running publication job and the same target validation
-as direct publication. Direct CLI publication and administrator actions use the administrator bearer.
+as the administrator snapshot API. Administrator actions require a Web session.
 Later mutation phases must define authorization for each additional operation and its confirmation.
 
 ### 7. Observation Versus Persistence
@@ -329,7 +329,7 @@ Classification: **R** = Read-only, **M** = Mutating, **D** = Destructive (termin
 
 Phase 0 is implemented. See [worker setup](../workbench/README.md#local-worker).
 Routes below use the `/api/v1` prefix. Customer and job reads and job enqueue use the
-administrator bearer. Worker job routes use the enrolled worker bearer.
+administrator Web session. Worker job routes use the enrolled worker bearer.
 
 | Method and path | Behavior |
 | --- | --- |
@@ -366,7 +366,7 @@ unsupported operations and workspace integrity.
 Registry Contract v2 is implemented across the backend, Workbench publisher and frontend. Its
 customer-centric intake, lifecycle, history, and cutover behavior is defined in the
 [current contract](registry-contract.md#current-contract). Registry v2 passed automated integration and manual acceptance.
-The read-only worker reuses the CLI publication path.
+The read-only worker owns Workbench publication.
 
 ### Phase 0.1 — Worker registration and management
 
@@ -421,6 +421,13 @@ installation fails, retrying matches the same customer without making it ready p
 Phase 0.2 precedes Phase 1 pipeline inspection. Live two-engineer acceptance remains open in TODO.md.
 
 
+### Phase 0.3 — Web authentication
+
+Administrative endpoints use username/password login and revocable server-side cookie sessions.
+Login and unsafe administrative requests require CSRF protection. Workers still enroll and
+authenticate independently and have no administrator access. Publish status through a Registry
+job. The standalone CLI has no direct publish command.
+
 ### Phase gates
 
 | Phase | Requirements |
@@ -428,6 +435,7 @@ Phase 0.2 precedes Phase 1 pipeline inspection. Live two-engineer acceptance rem
 | 0 · Registry v2, then `status.publish` | Registry v2 accepted. Worker automated checks passed with isolated PostgreSQL and mocked AWS. Local worker confirmed by owner. |
 | 0.1 · Worker registration | Enrollment, scoped credentials, presence and assignment implemented. Manual acceptance pending. |
 | 0.2 · Customer onboarding | Read-only connected init, account matching and automatic worker access. Manual acceptance pending. |
+| 0.3 · Web authentication | Single administrator, Web sessions, separate worker credentials. Manual acceptance pending. |
 | 1 · AWS reads | Explicit targets and execution IDs, credential failure reporting, bounded and redacted diagnostics. |
 | 2 · Workspace reads and plans | Side-effect-free previews, opaque binding identity/revision on workspace-dependent plans, and structured discovery findings on uninstall previews. |
 | 3 · First mutation | Authorized confirmation bound to a plan, apply affinity where required, central recovery gate, shared local operation lock and recovery marker, and durable step outcomes, live plan revalidation and post-mutation observation refresh. |

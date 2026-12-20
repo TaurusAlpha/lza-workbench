@@ -31,7 +31,7 @@ function renderDetail(
   return renderToStaticMarkup(
     <MantineProvider>
       <QueryClientProvider client={queryClient}>
-        <CustomerDetail customer={customer} token="test-token" onBack={() => undefined}
+        <CustomerDetail customer={customer} onBack={() => undefined}
           onUnauthorized={() => undefined} />
       </QueryClientProvider>
     </MantineProvider>,

@@ -1,4 +1,4 @@
-"""Restricted local customer bindings for one HTTPS registry."""
+"""Restricted local customer bindings for one registry."""
 
 import os
 import stat
@@ -13,6 +13,7 @@ from ruamel.yaml.error import YAMLError
 
 from lza_workbench.errors import LzaError
 from lza_workbench.workspace.context import load_workspace_context
+from lza_workbench.workspace.schema import check_registry_url
 
 type JobType = Literal["status.publish"]
 type CustomerId = Annotated[str, Field(pattern=r"^[a-z0-9-]{1,63}$")]
@@ -42,15 +43,8 @@ class WorkerConfig(BaseModel, extra="forbid"):
 
     @field_validator("registry_url")
     @classmethod
-    def https_only(cls, url: HttpUrl) -> HttpUrl:
-        if (
-            url.scheme != "https"
-            or url.username
-            or url.password
-            or url.query is not None
-            or url.fragment is not None
-        ):
-            raise ValueError("Expected a registry HTTPS URL")
+    def validate_registry_url(cls, url: HttpUrl) -> HttpUrl:
+        check_registry_url(url)
         return url
 
     @field_validator("workspace_root")
@@ -109,8 +103,8 @@ def load_config() -> WorkerConfig:
 def bind(workspace_dir: Path) -> str:
     workspace = load_workspace_context(workspace_dir, include_state=False)
     link = workspace.config.registry
-    if link is None or link.url.scheme != "https" or not workspace.config.aws.account_id:
-        raise LzaError("Configure an HTTPS registry link and aws.account_id in lza-workspace.yaml.")
+    if link is None or not workspace.config.aws.account_id:
+        raise LzaError("Configure a registry link and aws.account_id in lza-workspace.yaml.")
     path = private_config_path()
     if path.parent.resolve().is_relative_to(workspace.workspace_dir):
         raise LzaError("Keep worker.yaml outside the workspace.")
@@ -158,13 +152,14 @@ def register(registry_url: str, enrollment_token: str) -> str:
     try:
         config = WorkerConfig(registry_url=registry_url)
     except ValidationError:
-        raise LzaError("Enter a valid HTTPS registry URL.") from None
+        raise LzaError("Enter a valid HTTP or HTTPS Registry URL without credentials, a query or a fragment.") from None
     if existing is not None:
         if existing.registry_url != config.registry_url:
             raise LzaError("Registry URL differs from worker.yaml.")
         config = existing
     try:
-        with httpx2.Client(verify=True, follow_redirects=False, timeout=10) as client:
+        with httpx2.Client(verify=True, follow_redirects=False, timeout=10,
+            trust_env=config.registry_url.scheme == "https",) as client:
             response = client.post(
                 f"{str(config.registry_url).rstrip('/')}/api/v1/worker/enroll",
                 json={"enrollment_token": enrollment_token},
@@ -173,7 +168,7 @@ def register(registry_url: str, enrollment_token: str) -> str:
             result = EnrollmentResult.model_validate_json(response.content)
     except (httpx2.HTTPError, ValidationError):
         raise LzaError(
-            "Enrollment failed. Check HTTPS connectivity and request a fresh token if needed."
+            "Enrollment failed. Check registry connectivity and request a fresh token if needed."
         ) from None
     config.worker_id = result.worker_id
     config.credential = SecretStr(result.credential)

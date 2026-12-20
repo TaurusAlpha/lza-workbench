@@ -29,9 +29,8 @@ function pending(job?: Job | null) {
   return !!job && ['queued', 'claimed', 'running'].includes(job.status);
 }
 
-function PublishStatus({ customerId, token, onUnauthorized }: {
+function PublishStatus({ customerId, onUnauthorized }: {
   customerId: string;
-  token: string;
   onUnauthorized: () => void;
 }) {
   const client = useQueryClient();
@@ -43,15 +42,15 @@ function PublishStatus({ customerId, token, onUnauthorized }: {
     queryFn: async ({ signal }) => {
       const job = client.getQueryData<Job | null>(key);
       if (job && pending(job)) {
-        return readRegistry<Job>(`/api/v1/jobs/${job.id}`, token, signal);
+        return readRegistry<Job>(`/api/v1/jobs/${job.id}`, signal);
       }
-      const jobs = await readRegistry<Job[]>(url, token, signal);
+      const jobs = await readRegistry<Job[]>(url, signal);
       return jobs.find(pending) ?? jobs[0] ?? null;
     },
     refetchInterval: (query) => pending(query.state.data) ? 3000 : false,
   });
   const enqueue = useMutation({
-    mutationFn: (idempotency_key: string) => postRegistry<Job>(url, token, {
+    mutationFn: (idempotency_key: string) => postRegistry<Job>(url, {
       job_type: 'status.publish', idempotency_key,
     }),
     onSuccess: async (job) => {
@@ -86,9 +85,8 @@ function PublishStatus({ customerId, token, onUnauthorized }: {
   );
 }
 
-export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
+export function CustomerDetail({ customer, onBack, onUnauthorized }: {
   customer: Customer;
-  token: string;
   onBack: () => void;
   onUnauthorized: () => void;
 }) {
@@ -106,7 +104,7 @@ export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
     ...registryQueryOptions,
     queryKey: ['customer-generations', customer.id],
     queryFn: ({ signal }) => readRegistry<Generation[]>(
-      `/api/v1/customers/${encodeURIComponent(customer.id)}/generations`, token, signal,
+      `/api/v1/customers/${encodeURIComponent(customer.id)}/generations`, signal,
     ),
   });
   const generations = generationsQuery.data ?? [];
@@ -124,7 +122,6 @@ export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
     queryFn: selectedGenerationId
       ? ({ signal }) => readRegistry<GenerationDetailResponse>(
         `/api/v1/customers/${encodeURIComponent(customer.id)}/generations/${encodeURIComponent(selectedGenerationId)}`,
-        token,
         signal,
       )
       : skipToken,
@@ -140,7 +137,6 @@ export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
         });
         return readRegistry<ChangesPage>(
           `/api/v1/customers/${encodeURIComponent(customer.id)}/generations/${encodeURIComponent(selectedGenerationId)}/changes?${params}`,
-          token,
           signal,
         );
       }
@@ -152,7 +148,6 @@ export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
     queryFn: selectedGenerationId
       ? ({ signal }) => readRegistry<SnapshotHistory[]>(
         `/api/v1/customers/${encodeURIComponent(customer.id)}/generations/${encodeURIComponent(selectedGenerationId)}/snapshots`,
-        token,
         signal,
       )
       : skipToken,
@@ -174,7 +169,6 @@ export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
     try {
       await postRegistry<Generation>(
         `/api/v1/customers/${encodeURIComponent(customer.id)}/generations/${encodeURIComponent(selectedGenerationId)}/close`,
-        token,
         { reason: closeReason.trim() },
       );
       await queryClient.invalidateQueries({ queryKey: ['customer-generations', customer.id] });
@@ -205,7 +199,7 @@ export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
           <h1>{customer.display_name}</h1>
           <p className="identifier">{customer.id}</p>
         </div>
-        <PublishStatus customerId={customer.id} token={token} onUnauthorized={onUnauthorized} />
+        <PublishStatus customerId={customer.id} onUnauthorized={onUnauthorized} />
       </div>
 
       <section className="table-panel customer-target" aria-label="Customer target">
@@ -214,7 +208,7 @@ export function CustomerDetail({ customer, token, onBack, onUnauthorized }: {
         <div><span className="secondary">Installer stack</span><strong className="identifier">{customer.expected_installer_stack_name}</strong></div>
       </section>
 
-      <CustomerWorkers customerId={customer.id} token={token} onUnauthorized={onUnauthorized} />
+      <CustomerWorkers customerId={customer.id} onUnauthorized={onUnauthorized} />
 
       {generationsQuery.isPending && <div className="notice" role="status"><Loader size="sm" /> Loading generations…</div>}
       {generationsQuery.isError && !(generationsQuery.error instanceof Unauthorized) && (

@@ -8,7 +8,7 @@ import { postRegistry, readRegistry, Unauthorized } from './registryApi';
 type Worker = components['schemas']['WorkerView'];
 type Customer = components['schemas']['CustomerResponse'];
 type Enrollment = components['schemas']['Enrollment'];
-type Props = { token: string; onUnauthorized: () => void };
+type Props = { onUnauthorized: () => void };
 
 function availability(worker: Worker) {
   if (worker.state === 'revoked') return 'Revoked';
@@ -16,18 +16,18 @@ function availability(worker: Worker) {
   return worker.online ? 'Online' : 'Offline';
 }
 
-function useWorkers(token: string, customerId?: string) {
+function useWorkers(customerId?: string) {
   const filter = customerId ? `?customer_id=${encodeURIComponent(customerId)}` : '';
   return useQuery({
     queryKey: ['workers', customerId],
-    queryFn: ({ signal }) => readRegistry<Worker[]>(`/api/v1/workers${filter}`, token, signal),
+    queryFn: ({ signal }) => readRegistry<Worker[]>(`/api/v1/workers${filter}`, signal),
     refetchInterval: 5000,
     retry: false,
   });
 }
 
-export function CustomerWorkers({ customerId, token, onUnauthorized }: Props & { customerId: string }) {
-  const query = useWorkers(token, customerId);
+export function CustomerWorkers({ customerId, onUnauthorized }: Props & { customerId: string }) {
+  const query = useWorkers(customerId);
   useEffect(() => {
     if (query.error instanceof Unauthorized) onUnauthorized();
   }, [query.error, onUnauthorized]);
@@ -59,12 +59,12 @@ export function CustomerWorkers({ customerId, token, onUnauthorized }: Props & {
   );
 }
 
-export function Workers({ token, onUnauthorized }: Props) {
+export function Workers({ onUnauthorized }: Props) {
   const queryClient = useQueryClient();
-  const workers = useWorkers(token);
+  const workers = useWorkers();
   const customers = useQuery({
     queryKey: ['customers'],
-    queryFn: ({ signal }) => readRegistry<Customer[]>('/api/v1/customers', token, signal),
+    queryFn: ({ signal }) => readRegistry<Customer[]>('/api/v1/customers', signal),
     retry: false,
   });
   const [name, setName] = useState('');
@@ -75,8 +75,7 @@ export function Workers({ token, onUnauthorized }: Props) {
   const change = useMutation({
     mutationFn: ({ path, method, name }: {
       path: string; method?: 'POST' | 'PUT' | 'DELETE'; name?: string;
-    }) => postRegistry<Worker | Enrollment>(`/api/v1/workers${path}`, token,
-      name === undefined ? undefined : { display_name: name }, method),
+    }) => postRegistry<Worker | Enrollment>(`/api/v1/workers${path}`, name === undefined ? undefined : { display_name: name }, method),
     onMutate: () => setEnrollment(undefined),
     onSuccess: async (result) => {
       if ('enrollment_token' in result) {
@@ -117,7 +116,7 @@ export function Workers({ token, onUnauthorized }: Props) {
           <Alert title="Enroll this worker" withCloseButton onClose={() => setEnrollment(undefined)}>
             <Stack gap="xs">
               <Text>Run this command on the worker machine and paste the token at the hidden prompt.</Text>
-              <Code>lza worker register --registry-url {window.location.origin}</Code>
+              <Code>lza worker register {window.location.origin}</Code>
               <Code>{enrollment.enrollment_token}</Code>
               <Text size="sm">Single use. Expires {new Date(enrollment.expires_at).toLocaleString()}.</Text>
             </Stack>

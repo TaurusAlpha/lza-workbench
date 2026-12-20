@@ -14,7 +14,8 @@ from fastapi.staticfiles import StaticFiles
 
 from lza_registry import jobs, onboarding, workers
 from lza_registry.api import router
-from lza_registry.auth import load_admin_token
+from lza_registry.auth import require_web_auth_schema
+from lza_registry.auth import router as auth_router
 from lza_registry.db import registry_engine
 from lza_registry.schemas import HealthResponse
 
@@ -32,11 +33,11 @@ def snapshot_stale_after() -> timedelta:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    app.state.admin_token = load_admin_token()
     app.state.stale_after = snapshot_stale_after()
     engine = registry_engine()
     app.state.engine = engine
     try:
+        require_web_auth_schema(engine)
         yield
     finally:
         engine.dispose()
@@ -44,6 +45,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="LZA Registry", lifespan=lifespan)
 app.include_router(router)
+app.include_router(auth_router)
 app.include_router(workers.router)
 app.include_router(onboarding.router)
 app.include_router(jobs.worker_router)
@@ -56,6 +58,8 @@ if (web_dist / "assets").is_dir():
 @app.exception_handler(RequestValidationError)
 async def handle_request_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
     operation_id = getattr(request.scope.get("route"), "operation_id", None)
+    if operation_id == "login":
+        return JSONResponse(status_code=422, content={"detail": "Sign-in failed"})
     if operation_id in {
         "enqueueJob",
         "claimJob",

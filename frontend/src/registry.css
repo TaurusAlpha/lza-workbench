@@ -22,6 +22,20 @@ body {
   border-bottom: 1px solid var(--mantine-color-default-border);
 }
 .brand { font-weight: 700; letter-spacing: -.02em; }
+.sidebar-toggle-icon {
+  display: block;
+  width: 18px;
+  height: 15px;
+  border: 1.5px solid currentColor;
+  border-radius: 4px;
+}
+.sidebar-toggle-icon::before {
+  display: block;
+  width: 5px;
+  height: 100%;
+  border-inline-end: 1.5px solid currentColor;
+  content: '';
+}
 .masthead-nav, .masthead-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .masthead-actions { margin-inline-start: auto; }
 .guide-link { margin-inline-end: 6px; font-size: 13px; color: var(--registry-accent); }

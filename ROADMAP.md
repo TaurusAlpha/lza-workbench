@@ -79,7 +79,7 @@ to the server.
 The existing Local GUI remains during migration. The accepted first slice delivers Registry
 Contract v2 and then the read-only `status.publish` worker. Phase 0.1 adds worker registration,
 scoped credentials, presence and administrative access controls. Phase 0.2 adds read-only adoption
-from AWS and the configured repository with automatic customer matching and worker access. Phase 1
+from AWS and the configured repository with automatic customer matching and worker access. Phase 0.3 adds administrator Web authentication and keeps individual worker credentials. Phase 1
 adds pipeline inspection after this documentation checkpoint and separately scoped greenfield
 cleanup. Phase 2 adds workspace reads and plans. Phase 3 introduces the first gated non-destructive
 mutation. Phase 4 adds installer deployment and Phase 5 adds uninstall hand-off and reporting.

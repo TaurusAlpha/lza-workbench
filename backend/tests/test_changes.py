@@ -391,7 +391,7 @@ def test_changes_endpoints_validate_queries_and_require_authentication(
         "since=2026-12-12T10:00:00",
     ):
         assert client.get(f"{feed}?{query}").status_code == 422
-    client.headers.clear()
+    client.cookies.clear()
     assert client.get(feed).status_code == 401
 
 

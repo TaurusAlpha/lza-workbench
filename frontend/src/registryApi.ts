@@ -1,6 +1,6 @@
 export class Unauthorized extends Error {}
 
-async function responseError(response: Response, token: string): Promise<string> {
+async function responseError(response: Response): Promise<string> {
   let detail = `Registry request failed (HTTP ${response.status}).`;
   const text = await response.text();
   if (text) {
@@ -14,35 +14,34 @@ async function responseError(response: Response, token: string): Promise<string>
       if (!(error instanceof SyntaxError)) throw error;
     }
   }
-  return detail.replaceAll(token, '[redacted]');
+  return detail;
 }
 
-export async function readRegistry<T>(url: string, token: string, signal: AbortSignal): Promise<T> {
+export async function readRegistry<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'omit',
+    credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
     signal,
   });
   if (response.status === 401) throw new Unauthorized();
-  if (!response.ok) throw new Error(await responseError(response, token));
+  if (!response.ok) throw new Error(await responseError(response));
   return response.json();
 }
 
-export async function postRegistry<T>(url: string, token: string, body?: unknown, method: 'POST' | 'PUT' | 'DELETE' = 'POST'): Promise<T> {
+export async function postRegistry<T>(url: string, body?: unknown, method: 'POST' | 'PUT' | 'DELETE' = 'POST'): Promise<T> {
   const response = await fetch(url, {
     method,
     headers: {
-      Authorization: `Bearer ${token}`,
+      'X-Registry-CSRF': '1',
       'Content-Type': 'application/json',
     },
-    credentials: 'omit',
+    credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
     body: JSON.stringify(body),
   });
   if (response.status === 401) throw new Unauthorized();
-  if (!response.ok) throw new Error(await responseError(response, token));
-  return response.json();
+  if (!response.ok) throw new Error(await responseError(response));
+  return response.status === 204 ? undefined as T : response.json();
 }

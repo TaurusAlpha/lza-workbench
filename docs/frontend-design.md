@@ -45,7 +45,7 @@ Only expose functional destinations. Keep generation identifiers internal except
 - Customer sidebar: search by available customer identity and region; filters All, Failed, Stale, Unknown and No active installation. Filters may overlap. Unknown or unfetched resource evidence implies neither healthy nor failed. Do not introduce a generic Drift filter.
 - Customer rows: identifier, configured/deployed version or explicit mismatch, snapshot age, primary resource or freshness signal, and existing seven-day observed-change count with a warning indicator when applicable.
 - Keep confirmed resource failures separate from stale or unknown observations. A customer without an active installation is not necessarily a closed customer.
-- Preserve administrator-token authentication and existing customer selection, registration and generation management functionality.
+- Preserve username/password sign-in, cookie-based session recovery on reload, logout and existing customer selection, registration and generation management functionality.
 
 ### Overview
 
@@ -76,7 +76,7 @@ Increment 1.2 is planned. The current shell hosts the existing customer detail a
 
 ## Out of scope for Increment 1
 
-- New login, SSO, user management or authentication architecture.
+- SSO, user management and Web password management. Phase 0.3 supplies the administrator session independently of the frontend redesign.
 - YAML editor, full Git client or configuration mutation UI.
 - New job execution capabilities, pipeline diagnostic APIs or worker management APIs.
 - Speculative abstractions, new dependencies without a demonstrated need, and placeholder screens.
