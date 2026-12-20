@@ -286,7 +286,8 @@ function CustomerWorkspace({ route, collapsed, onExpandSidebar, onUnauthorized }
             required pattern="[a-z0-9-]+" maxLength={63} />
           <TextInput name="display_name" label="Display name" required />
           <TextInput name="expected_management_account_id" label="Management account ID"
-            required pattern="[0-9]{12}" minLength={12} maxLength={12} />
+            description="Enter all 12 digits, including any leading zeros."
+            inputMode="numeric" required pattern="[0-9]{12}" minLength={12} maxLength={12} />
           <TextInput name="expected_home_region" label="Home region" required
             placeholder="eu-west-1" />
           <TextInput name="expected_installer_stack_name" label="Installer stack name"
