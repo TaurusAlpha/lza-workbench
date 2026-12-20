@@ -415,7 +415,7 @@ Design reference: [Frontend Design](docs/frontend-design.md).
 - [x] Review the existing frontend architecture, routing, state management, and API integrations.
 - [x] Implement the split-pane shell with Customers and Workers navigation, theme switching, and a searchable, resizable, collapsible customer sidebar.
 - [x] Implement hash-based customer and Workers selection, including direct links, navigation after sign-in and registration, and invalid destinations.
-- [x] Wire the existing customer detail and Workers screens into the shell with their authentication, registration, closure, history, and publication workflows.
+- [x] Wire the existing customer detail and Workers screens into the shell with authentication, registration, snapshot history, and publication. Keep generation identifiers and lifecycle controls out of the customer card.
 - [ ] Complete manual browser acceptance in light and dark themes, including navigation, session handling, sidebar behavior, and existing workflows.
 
 ### Increment 1.2 — Customer Overview

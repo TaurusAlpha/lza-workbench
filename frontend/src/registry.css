@@ -143,25 +143,16 @@ h1 { margin: 0; font-size: clamp(27px, 3vw, 37px); font-weight: 700; line-height
 .changes-list { display: grid; gap: 12px; margin: 16px 0; padding: 0; list-style: none; }
 .changes-list li { padding: 14px; border: 1px solid var(--mantine-color-default-border); border-radius: 10px; overflow-wrap: anywhere; }
 .changes-list code { color: var(--mantine-color-text); font-size: 12px; }
-.change-heading, .changes-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.change-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .change-category::first-letter { text-transform: uppercase; }
 .change-values { margin: 8px 0; }
 .change-details { margin: 8px 0; color: var(--mantine-color-text); font-size: 12px; }
 .change-details dt, .change-details dd { display: inline; margin: 0; }
 .change-details dt::after { content: ': '; }
-.changes-pagination { font-size: 13px; }
-.changes-pagination div { display: flex; gap: 8px; }
 .notice { display: flex; align-items: center; gap: 10px; padding: 22px; }
-.customer-target, .generation-panel { margin-top: 18px; padding: 18px; }
+.customer-target { margin-top: 18px; padding: 18px; }
 .customer-target { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 18px; }
-.customer-target > div, .generation-meta > div { display: grid; justify-items: start; gap: 5px; }
-.generation-panel { background: var(--mantine-color-default); border: 1px solid var(--mantine-color-default-border); border-radius: 12px; }
-.generation-heading, .generation-meta, .generation-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
-.generation-heading h2 { margin: 0; font-size: 19px; }
-.generation-heading p { margin: 7px 0 0; color: var(--registry-muted); font-size: 13px; }
-.generation-meta { justify-content: flex-start; margin: 18px 0; padding: 14px; background: var(--mantine-color-body); border-radius: 8px; }
-.current-status { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; padding: 18px 0; }
-.generation-actions { justify-content: flex-start; margin: 10px 0; }
+.customer-target > div { display: grid; justify-items: start; gap: 5px; }
 .registration-form { display: grid; gap: 16px; }
 .snapshot-entry { margin: 14px 0; padding: 14px; border: 1px solid var(--mantine-color-default-border); border-radius: 10px; }
 .snapshot-entry pre { max-height: 420px; overflow: auto; padding: 12px; background: var(--mantine-color-body); border-radius: 6px; font-size: 11px; }

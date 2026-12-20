@@ -49,26 +49,6 @@ const activeGeneration: Generation = {
   created_at: '2026-12-01T10:00:00Z',
 };
 
-test('shows the active generation and its lifecycle status on customer detail', () => {
-  const html = renderDetail([activeGeneration]);
-  expect(html).toContain('Active generation');
-  expect(html).toContain('g-active');
-  expect(html).toContain('>ACTIVE</span>');
-});
-
-test('explains customers with no active generation while retaining closed history', () => {
-  const closed = {
-    ...activeGeneration,
-    id: 'g-closed',
-    status: 'CLOSED' as const,
-    closed_at: '2026-12-10T10:00:00Z',
-    closed_reason: 'Reinstall',
-  };
-  const html = renderDetail([closed]);
-  expect(html).toContain('No active generation');
-  expect(html).toContain('g-closed · CLOSED');
-});
-
 test('shows publication state and safe failure details', () => {
   const queued = renderDetail([], { status: 'queued' });
   expect(queued).toContain('Publish status now');
