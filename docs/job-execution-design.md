@@ -3,17 +3,17 @@
 This document defines the planned architecture for requesting LZA operations from the central
 frontend (`frontend/`) and executing them on an engineer's machine via a local Workbench worker
 (`lza worker`). Phase 0 implements customer-centric dispatch and execution of `status.publish`.
-Other jobs, steps, plans, progress messages, log streaming and scoped credentials remain future work.
+Other jobs, steps, plans, progress messages and log streaming remain future work. Scoped worker credentials are already required.
 
 - **Customer-centric model:** A customer has at most one `ACTIVE` LZA installation (an internal generation with a server-generated ID that is never typed by users). `lza-workspace.yaml`, the UI, and the API paths address `customer_id`. Target expectations (`expected_management_account_id`, `expected_home_region`, `expected_installer_stack_name`) belong to the customer; the management account is unique. A different region or installer name for the same account is a target conflict.
 - **Generation lifecycle:** Registration opens the first generation. Explicit administrator
   action closes the reviewed generation. Eligible live evidence of a new stack opens a successor
   when no active generation exists. Confirmed terminal uninstall reporting is a later closure path.
-  See the [current Registry Contract v2](registry-contract.md#current-contract) for conflicts and
+  See the [Registry Contract v2](registry-contract.md#current-contract) for conflicts and
   observation ordering.
 - **Credentials & local mapping:** The central server (`backend/` +
   PostgreSQL) keeps the customer registry and job metadata. It does not hold AWS credentials
-  or execute AWS operations. The local Workbench worker polls over outbound HTTPS and executes
+  or execute AWS operations. The local Workbench worker polls outbound and executes
   using the engineer's local AWS profile. The mapping
   `customer_id -> local workspace + AWS profile` remains on the engineer's machine and is never
   sent to the server.
@@ -23,7 +23,7 @@ Other jobs, steps, plans, progress messages, log streaming and scoped credential
 
 ---
 
-## Step 0: Verification of the Five Inventory Risks
+## Known Local GUI migration hazards
 
 ### 1. One active workspace shared across Local GUI requests — **Confirmed**
 
@@ -92,14 +92,16 @@ explicitly supplied. If findings clear, that guard permits apply.
 
 ### 1. Job Model
 
+The linked jobs, step schema and additional states below define the future mutation model. Section 11 describes the live publication contract.
+
 - **Options:**
   1. **Single flat job record (`queued -> running -> succeeded/failed`) with `awaiting_confirmation` pause state:** A single job pauses mid-flight until a human confirms.
   2. **Linked `plan` -> `apply` job pair with per-step records (`job_steps`):** Preview/plan is a completed read-only job producing a durable plan record; apply is a separate job referencing `plan_id` + `plan_digest`.
   3. **In-memory saga on worker:** Multi-step state held in worker memory only.
 - **Recommendation & reason:** **Option 2 (linked `plan` -> `apply` jobs with `job_steps`).** Keeping confirmation between two discrete jobs avoids holding server locks or worker leases across indefinite human review. Recording `job_steps` on the server solves Risk 5 cleanly: `config.deploy` records `push_config=succeeded` and `start_pipeline=failed` with `status=partially_completed`.
-- **Customer & generation scoping:** Jobs address `customer_id` (and the server attaches the customer's current `ACTIVE` internal `generation_id` when relevant).
+- **Customer & generation scoping:** Jobs address `customer_id`. Publication never pins a generation at enqueue. Future operations may bind the generation where their reviewed scope requires it.
 - **States:**
-  - Job states: `queued`, `claimed`, `running`, `succeeded`, `failed`, `partially_completed`, `interrupted`, `cancelled`, `expired`.
+  - Future job state model: `queued`, `claimed`, `running`, `succeeded`, `failed`, `partially_completed`, `interrupted`, `cancelled`, `expired`.
   - Display job outcomes separately from observed AWS resource and pipeline status. Never
     display `interrupted` as a pipeline status. A pipeline may continue after lease loss.
   - Step states (`job_steps`): `pending`, `running`, `succeeded`, `failed`, `skipped`.
@@ -115,18 +117,17 @@ explicitly supplied. If findings clear, that guard permits apply.
 ### 2. Worker Protocol
 
 - **Options:**
-  1. **Outbound HTTPS short-polling with lease + heartbeat:** Worker polls `POST /api/v1/worker/jobs/claim` (3–5s jittered interval when idle), renews via `heartbeat`, streams logs, and posts completion.
+  1. **Outbound short-polling with lease + heartbeat:** Worker polls `POST /api/v1/worker/jobs/claim` (3–5s jittered interval when idle), renews via `heartbeat`, and posts completion. Log streaming is a future extension.
   2. **Outbound HTTPS long-polling (25–30s held connections).**
   3. **Outbound WebSockets.**
-- **Recommendation & reason:** **Option 1 (HTTPS short-polling with lease + heartbeat).** It matches the existing `httpx2` outbound HTTPS pattern in `interfaces/agent/publication.py`, works behind corporate proxies/NAT without stateful connection management in FastAPI/Uvicorn, and keeps latency under 5 seconds for interactive operations.
+- **Recommendation & reason:** **Option 1 (short-polling with lease + heartbeat).** It matches the existing `httpx2` outbound request pattern in `interfaces/agent/publication.py`, works behind corporate proxies/NAT without stateful connection management in FastAPI/Uvicorn, and keeps latency under 5 seconds for interactive operations.
 - **Protocol details:**
   - **Claim & lease:** `POST /api/v1/worker/jobs/claim` sends `protocol_version`, `workbench_version`, `local_customer_ids[]`, `publish_customer_ids[]` and `supported_job_types`. Server atomically claims the oldest eligible `queued` job (`FOR UPDATE SKIP LOCKED`) and returns `job_id`, `lease_token`, `lease_expires_at` (60s TTL), and job payload.
-  - **Heartbeat & progress:** `POST /api/v1/worker/jobs/{job_id}/heartbeat` every 20s with `lease_token` and optional `step_name`, `progress_current`, `progress_total`, `message`.
-  - **Log streaming:** Append-only `POST /api/v1/worker/jobs/{job_id}/logs` with `lease_token`, `seq` (monotonic int), `stream` (`stdout`/`stderr`/`event`), `chunk` (max 32 KiB/request, 1 MiB/job cap), `timestamp`. Worker redacts secrets/paths before upload; server scrubs again on intake.
-  - **Completion:** `POST /api/v1/worker/jobs/{job_id}/complete` with `lease_token`, terminal `status`, `steps[]`, `result_summary`, `plan_record` (for plan jobs), `error_code`, `error_summary`. Idempotent on `(job_id, lease_token)`.
-  - **Crash detection:** Server sweeper marks `claimed`/`running` jobs with `lease_expires_at < now()` as `interrupted` and rejects late heartbeats/completions with `409 Conflict` (`LEASE_EXPIRED`). Read-only jobs need no recovery gate. Mutation recovery follows Section 4.
-  - **Identity & auth:** Phase 0.1 derives worker identity from an individual revocable bearer.
-    The initial shared administrator worker credential has been superseded.
+  - **Heartbeat & progress:** `POST /api/v1/worker/jobs/{job_id}/heartbeat` every 20s with `lease_token`. Future progress fields are `step_name`, `progress_current`, `progress_total` and `message`.
+  - **Future log streaming:** Append-only `POST /api/v1/worker/jobs/{job_id}/logs` with `lease_token`, `seq` (monotonic int), `stream` (`stdout`/`stderr`/`event`), `chunk` (max 32 KiB/request, 1 MiB/job cap), `timestamp`. Worker redacts secrets/paths before upload; server scrubs again on intake.
+  - **Completion:** The current route accepts `lease_token`, terminal `status` and optional `error_code` as specified in Section 11. Future completion adds `steps[]`, `result_summary`, `plan_record` for plan jobs and a sanitized `error_summary`. Identical completion replays are idempotent on `(job_id, lease_token)`.
+  - **Crash detection:** Request-time expiry checks mark `claimed`/`running` jobs with `lease_expires_at <= now()` as `interrupted` and rejects late heartbeats/completions with `409 Conflict` (`LEASE_EXPIRED`). Read-only jobs need no recovery gate. Mutation recovery follows Section 4.
+  - **Identity & auth:** The Registry derives worker identity from an individual revocable bearer. Administrative operations require a Web session.
   - **Version compatibility:** Claim includes `protocol_version: 1` and
     `supported_job_types: {job_type: schema_version}`. The server skips jobs without a matching
     schema and intersects locally available capabilities with administrative assignments.
@@ -160,8 +161,7 @@ explicitly supplied. If findings clear, that guard permits apply.
     under the operation lock before any side effect. Missing, changed or unavailable binding
     requires a new plan and confirmation, including after worker replacement. Paths and AWS
     settings stay local. A workspace-independent plan can use any eligible worker with the same
-    verified target, authorized operation and matching digest. Phase 2 previews made before scoped
-    worker credentials are available can be reviewed but require a new authenticated plan for apply.
+    verified target, authorized operation and matching digest. Only an authenticated planning worker can produce a plan eligible for apply.
   - **Installer replacement:** The `ROLLBACK_COMPLETE` replacement branch deletes a stack.
     Route it to the terminal, including when revalidation first discovers the replacement.
   - **Actor separation:** Web user confirms (`confirmed_by` in `job_plans` / `jobs`); worker owner executes non-destructive jobs (`executed_by_worker_id`), and the engineer executes destructive operations directly in their terminal.
@@ -225,7 +225,7 @@ preconditions. The read-only first slice requires neither mutation gate nor oper
 - **Recommendation & reason:** **Option 2 (`~/.config/lza-workbench/worker.yaml`, mode `0600`).** Multiple workspaces on disk can link to the same `customer_id`; explicit binding avoids ambiguous directory scans and keeps local paths and AWS profiles strictly off the server.
 - **Mapping & verification:**
   - `worker.yaml` stores `worker_id`, scoped `credential`, `registry_url`, `default_allowed_job_types[]`, and `customers: {customer_id: {workspace_dir, aws_profile?, role_arn?, allowed_job_types?}}`.
-  - Before every AWS-touching job, the worker loads `lza-workspace.yaml`, checks `registry.customer_id == job.customer_id`, checks `aws.account_id == job.expected_management_account_id` and `aws.region == job.expected_home_region`, resolves `AwsExecutionContext`, and calls `verify_customer_aws_context()` (`workspace/target_verification.py`).
+  - Before every AWS-touching job, the worker loads `lza-workspace.yaml`, checks the configured Registry URL and `registry.customer_id == job.customer_id`, checks the installer name against the expected job target, checks `aws.account_id == job.expected_management_account_id` and `aws.region == job.expected_home_region`, resolves `AwsExecutionContext`, and calls `verify_customer_aws_context()` (`workspace/target_verification.py`).
   - **Current assignment:** Job and customer IDs, operation and schema, lease token and expiry,
     and expected account, region and installer name. AWS profiles, role ARNs, AWS credentials
     and local filesystem paths stay off the wire. Future plan fields require their own
@@ -236,18 +236,18 @@ preconditions. The read-only first slice requires neither mutation gate nor oper
 
 ### 6. Trust boundary and operation authorization
 
-The worker trusts its configured central server over HTTPS to authenticate the administrator,
+The worker trusts its configured central server to authenticate the administrator,
 authorize and record the request and its confirmation, and dispatch the authorized job. Within a
 locally enabled scope, a compromised server can request an allowed operation and fabricate
 confirmation metadata. A Workbench-computed digest proves that re-derived plan inputs and effects
 match the reviewed plan record. The digest provides no proof of who reviewed or authorized it.
 
-Through Phase 0.2, the worker supports only `status.publish`. It checks the configured registry origin, locally enabled
+The worker currently supports only `status.publish`. It checks the configured registry origin, locally enabled
 customer and operation, payload schema, binding when applicable, and local target against the
 request. AWS-backed actions verify the effective account and region and check relevant resource
 identity. The worker accepts only typed feature inputs and refuses arbitrary commands, paths,
 credentials, role overrides from payloads, and destructive execution. The engineer explicitly
-enables permitted mutating capabilities locally. Credentials and mappings use restricted local files.
+enables permitted mutating capabilities locally in `worker.yaml` before dispatch. Credentials and mappings use restricted local files.
 
 Current worker credentials are revocable and scoped to worker identity, authorized customers, and
 `status.publish`. Worker job operations verify identity, current customer authorization and
@@ -257,7 +257,7 @@ Later mutation phases must define authorization for each additional operation an
 
 ### 7. Observation Versus Persistence
 
-- Keep current CLI and Local GUI status defaults. The agent and first worker reuse the existing
+- Keep current CLI and Local GUI status defaults. The worker reuses the existing
   explicit-target publication path (`workspace_dir=None`), which skips state-file writes. Add a
   persistence switch with a later workspace-bound status job if needed. The central server never
   writes local state. A one-way local outbox remains later work.
@@ -290,13 +290,13 @@ log and retention proposals below are future design.
 
 - **Options:**
   1. **Never report standalone CLI operations to the server.**
-  2. **Optional, best-effort, non-blocking operation report (`POST /api/v1/customers/{customer_id}/operations`) when `registry` link and token are configured (deferred past the first slice; pairs with the one-way local outbox).**
+  2. **Optional, best-effort, non-blocking operation report (`POST /api/v1/customers/{customer_id}/operations`) when a Registry link and an approved future reporting credential are configured (deferred past the first slice; pairs with the one-way local outbox).**
   3. **Require server reachability before running CLI mutations.** (Rejected by settled constraint: CLI stays usable without server.)
 - **Recommendation & reason:** **Option 2 (best-effort, non-blocking reporting with `--no-report` opt-out, deferred past the first slice).** It enables correlating **Observed Changes** with CLI actions—and lets a confirmed `lza uninstall --plan-digest <digest>` close the specific generation it removed—without ever blocking offline or air-gapped CLI usage.
 - **Reported payload fields:** `operation_id` (UUID), `source: "cli"`, `customer_id`, `operation_type` (e.g., `config.deploy`, `installer.deploy`, `uninstall`), `status` (`succeeded`/`failed`/`partially_completed`), `started_at`, `finished_at`, `workbench_version`, and `correlation_ids` (`pipeline_execution_id`, `stack_id`, `s3_etag`, `s3_version_id`, `git_commit_sha`).
 - **Correlation with Observed Changes:** Backend matches an `operation` to an **Observed Change** only when `customer_id` matches and concrete evidence agrees (e.g., matching `pipeline_execution_id` or `stack_id`). Nearby timestamps alone remain circumstantial; **Observed Changes** stays an independent record of what AWS reported.
 - **Failure modes:**
-  - Registry unreachable or token expired during CLI run: CLI queues the report in the local outbox (once implemented) or logs a dim one-line warning and exits with the local operation's real status.
+  - Registry unreachable or reporting credential expired during CLI run: CLI queues the report in the local outbox (once implemented) or logs a dim one-line warning and exits with the local operation's real status.
 
 ### 10. Job Catalog and Migration Order
 
@@ -348,7 +348,7 @@ every three seconds can skip brief intermediate states. Workbench reports succes
 upload response. The backend requires a receipt from that job before accepting success. Intake and completion
 remain separate requests.
 Confirm the snapshot in history when verifying publication. Resource outcomes follow Registry
-Contract v2. See the [checkpoint](phase-0.2-checkpoint.md) for receipt linkage and generation scope.
+Contract v2. Intake resolves the generation under the Registry contract.
 
 
 Publication jobs are customer-scoped. Intake resolves the generation and atomically associates
@@ -361,16 +361,9 @@ time. The browser can enqueue while no eligible worker is online. See the
 [acceptance runbook](phase-0-acceptance.md) for success, deferred execution, mismatch, expiry,
 unsupported operations and workspace integrity.
 
-### 12. Registry Contract v2 Cutover
+### Worker registration and management
 
-Registry Contract v2 is implemented across the backend, Workbench publisher and frontend. Its
-customer-centric intake, lifecycle, history, and cutover behavior is defined in the
-[current contract](registry-contract.md#current-contract). Registry v2 passed automated integration and manual acceptance.
-The read-only worker owns Workbench publication.
-
-### Phase 0.1 — Worker registration and management
-
-Phase 0.1 precedes Phase 1 pipeline inspection. Administrators create worker registrations and
+Administrators create worker registrations and
 receive a 15-minute, single-use enrollment token. The local engineer redeems it through
 `lza worker register --registry-url`. The registry stores hashes of both token types and returns
 the individual worker credential once. The local secret stays in private `worker.yaml`.
@@ -394,9 +387,8 @@ at execution time. Publication remains queueable while workers are offline or un
 Re-enrollment retains the worker ID and customer assignments and clears previous presence.
 Revocation and assignment removal serialize with the worker's job API requests. Already accepted
 snapshots remain valid. See the [operator workflow](../workbench/README.md#local-worker).
-Phase 0.1 manual HTTPS and AWS acceptance remains open in TODO.md.
 
-### Phase 0.2 — AWS-native customer onboarding
+### AWS-native customer onboarding
 
 An engineer enrolls a worker once and authenticates externally. Connected `lza init` uses STS and
 CloudFormation to verify the deployed installer in the chosen home region. It checks the Registry
@@ -417,25 +409,24 @@ customer pair with the existing customer access route. That decision persists ac
 re-enrollment until an administrator explicitly restores access. Job claims still require a locally
 ready binding. The workspace and registry are separate systems. If finalization succeeds and local
 installation fails, retrying matches the same customer without making it ready prematurely.
+Registry finalization and local installation are separate. If local installation succeeded but
+binding failed, run `lza worker bind --workspace-dir <workspace>` and restart. Review the destination
+left by a forced interruption before retrying. The Registry does not repair local workspaces.
 
-Phase 0.2 precedes Phase 1 pipeline inspection. Live two-engineer acceptance remains open in TODO.md.
 
 
-### Phase 0.3 — Web authentication
+### Web authentication and transport
 
 Administrative endpoints use username/password login and revocable server-side cookie sessions.
 Login and unsafe administrative requests require CSRF protection. Workers still enroll and
 authenticate independently and have no administrator access. Publish status through a Registry
-job. The standalone CLI has no direct publish command.
+job. The standalone CLI has no direct publish command. HTTP worker traffic is supported on
+trusted development networks. Worker HTTPS enforcement outside that scope remains open.
 
 ### Phase gates
 
 | Phase | Requirements |
 | --- | --- |
-| 0 · Registry v2, then `status.publish` | Registry v2 accepted. Worker automated checks passed with isolated PostgreSQL and mocked AWS. Local worker confirmed by owner. |
-| 0.1 · Worker registration | Enrollment, scoped credentials, presence and assignment implemented. Manual acceptance pending. |
-| 0.2 · Customer onboarding | Read-only connected init, account matching and automatic worker access. Manual acceptance pending. |
-| 0.3 · Web authentication | Single administrator, Web sessions, separate worker credentials. Manual acceptance pending. |
 | 1 · AWS reads | Explicit targets and execution IDs, credential failure reporting, bounded and redacted diagnostics. |
 | 2 · Workspace reads and plans | Side-effect-free previews, opaque binding identity/revision on workspace-dependent plans, and structured discovery findings on uninstall previews. |
 | 3 · First mutation | Authorized confirmation bound to a plan, apply affinity where required, central recovery gate, shared local operation lock and recovery marker, and durable step outcomes, live plan revalidation and post-mutation observation refresh. |

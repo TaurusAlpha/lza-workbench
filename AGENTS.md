@@ -45,6 +45,24 @@
 - Update documentation only when the requested change materially affects documented behavior or architecture. Maintain source docstrings as part of normal code changes.
 - Run `make docs` after adding, removing, or moving an application module, or materially changing its responsibility and purpose docstring. Do not regenerate it for unrelated implementation changes.
 
+## Phase completion and documentation maintenance
+
+Apply these requirements proportionally. Review and remove code superseded by the phase.
+Reconcile architecture and documentation, regenerate affected indexes, API types and lockfiles,
+and record outstanding verification and unresolved decisions. Stop at the phase boundary before
+starting the next phase.
+
+- Remove obsolete information. Preserve active technical knowledge, including unresolved decisions,
+  known defects, security constraints, recovery requirements and unverified acceptance criteria.
+- Remove completed TODO items only after preserving durable requirements in the canonical docs.
+- Keep active specifications, migration inventories and reusable review instructions. Before
+  deleting any document, verify that all still-relevant content survives elsewhere with equivalent
+  meaning and sufficient detail.
+- Keep documentation changes proportional to the implementation. Never optimize for arbitrary line,
+  byte or token counts. Prefer precise technical documentation to summaries that weaken requirements.
+- Preserve approved architectural decisions. Surface conflicts among the source, the design and
+  prior approvals for owner review.
+
 ## Responses
 
 - Be concise and information-dense. Report decisions, material findings, changes, assumptions, and blockers without restating the task or explaining obvious details.

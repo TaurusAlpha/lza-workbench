@@ -9,7 +9,7 @@ Interactive API documentation is available at [http://127.0.0.1:8081/docs](http:
 ## How this relates to the lza tool
 
 Workbench runs AWS operations on the engineer's machine. Customer detail queues **Publish status now**
-for a [local HTTPS worker](../workbench/README.md#local-worker). Registry Contract v2 keeps generation
+for a [local worker](../workbench/README.md#local-worker). Registry Contract v2 keeps generation
 history under each customer. The consolidated `0001_registry` revision creates the fresh schema.
 
 ## Start locally
@@ -31,8 +31,7 @@ applies the Alembic baseline and preserves data and credentials.
 The default HTTP listener is loopback only. Use a trusted HTTPS endpoint for remote browser access. Workers accept HTTP for development and HTTPS when available. HTTP exposes worker credentials on the network. Keep the frontend and API on the same origin. The loopback browser must
 support Secure cookies on its local development origin.
 
-The private Compose environment file contains the PostgreSQL password. The Phase 0.3 schema is a
-fresh baseline without a transition for earlier databases. A database already stamped
+The private Compose environment file contains the PostgreSQL password. The schema is a fresh baseline without a transition for earlier databases. A database already stamped
 `0001_registry` before Phase 0.3 does not gain the authentication tables by restarting or
 rebuilding the server. Startup and bootstrap report the missing tables. Use a separate fresh
 database if the existing data must be kept. `make reset` explicitly destroys the

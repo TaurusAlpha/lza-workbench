@@ -8,14 +8,14 @@ LZA deployment from each engineer's machine using the management account as the 
 - [Repository architecture](docs/FILE-ARCHITECTURE.md) explains how the components fit together.
 - [Workbench guide](workbench/README.md) covers installation, `lza` commands, and local development.
 - [Registry guide](backend/README.md) covers the server, frontend, and PostgreSQL setup.
-
-- [Phase 0 acceptance runbook](docs/phase-0-acceptance.md) covers onboarding, worker controls and the current frontend shell.
+- [Manual acceptance checklist](docs/phase-0-acceptance.md) covers onboarding, worker controls and the current frontend shell.
 
 ## Development workflow
 
 Run `make` from the repository root for a summary of available targets:
 
 - `make dev` — install development dependencies for `workbench/`, `backend/`, and `frontend/`
+- `make bootstrap-admin` — create the initial administrator interactively after startup
 - `make up` / `make down` — start or stop the local Registry stack (`down` preserves persistent data)
 - `make front` / `make back` — rebuild and restart the Registry server after frontend or backend changes
 - `make local` — build and reinstall the local `lza` CLI for the current user

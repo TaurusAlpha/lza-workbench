@@ -1,4 +1,4 @@
-"""Registry publication contracts through the local CLI and a fake HTTP transport."""
+"""Verify worker publication and explicit-target snapshot collection."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -39,12 +39,13 @@ from lza_workbench.workspace.schema import RegistryLink
     ],
 )
 def test_registry_http_mapping(monkeypatch, code, error):
-    endpoint = "https://registry.example.test/api/v1/customers/sample/snapshots"
+    endpoint = "https://registry.example.test/api/v1/worker/jobs/example/snapshot"
 
     def respond(request):
         assert request.method == "POST"
         assert str(request.url) == endpoint
         assert request.headers["authorization"] == "Bearer private-token"
+        assert request.headers["x-worker-lease"] == "test-lease"
         assert request.headers["content-type"] == "application/json"
         assert request.content == b'{"schema_version":2}'
         if code is None:
@@ -54,17 +55,24 @@ def test_registry_http_mapping(monkeypatch, code, error):
     client = httpx2.Client(transport=httpx2.MockTransport(respond))
     monkeypatch.setattr(httpx2, "Client", Mock(return_value=client))
     if error is None:
-        publication._send_snapshot(endpoint, '{"schema_version":2}', SecretStr("private-token"))
+        publication._send_snapshot(
+            endpoint, '{"schema_version":2}', SecretStr("private-token"), lease_token="test-lease"
+        )
     else:
         with pytest.raises(error) as exc:
-            publication._send_snapshot(endpoint, '{"schema_version":2}', SecretStr("private-token"))
+            publication._send_snapshot(
+                endpoint,
+                '{"schema_version":2}',
+                SecretStr("private-token"),
+                lease_token="test-lease",
+            )
         assert "private-token" not in str(exc.value)
         if code in {409, 422}:
             assert "Invalid snapshot" in str(exc.value)
 
 
 def test_backend_conflict_has_actionable_customer_generation_guidance(monkeypatch) -> None:
-    endpoint = "https://registry.example.test/api/v1/customers/sample/snapshots"
+    endpoint = "https://registry.example.test/api/v1/worker/jobs/example/snapshot"
     client = httpx2.Client(
         transport=httpx2.MockTransport(
             lambda request: httpx2.Response(
@@ -81,7 +89,9 @@ def test_backend_conflict_has_actionable_customer_generation_guidance(monkeypatc
     monkeypatch.setattr(httpx2, "Client", Mock(return_value=client))
 
     with pytest.raises(publication.RegistrySnapshotRejected) as exc:
-        publication._send_snapshot(endpoint, '{"schema_version":2}', SecretStr("private-token"))
+        publication._send_snapshot(
+            endpoint, '{"schema_version":2}', SecretStr("private-token"), lease_token="test-lease"
+        )
 
     assert "no active generation" in str(exc.value)
     assert "eligible live installer stack observation" in str(exc.value)
@@ -89,7 +99,7 @@ def test_backend_conflict_has_actionable_customer_generation_guidance(monkeypatc
 
 
 @pytest.mark.parametrize("account", ["111111111111", "222222222222"])
-def test_publish_dry_run_verifies_before_collection(
+def test_snapshot_verifies_aws_identity_before_collection(
     initialized_workspace: Path,
     monkeypatch,
     account: str,

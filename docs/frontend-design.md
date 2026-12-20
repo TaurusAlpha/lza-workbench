@@ -17,7 +17,7 @@ This document records agreed UX and UI decisions. Detailed screen design evolves
 
 ## Navigation and layout
 
-Increment 1.1 ships functional Customers and Workers navigation and a theme switcher. Changes,
+The shell provides Customers and Workers navigation and a theme switcher. Changes,
 Jobs and an Administrator/API connection indicator can be added when their scopes are agreed.
 Workers manages enrollment, availability and administrative access overrides. Connected init is
 the normal route to customer registration and worker association.
@@ -35,7 +35,9 @@ Clean pathname routing remains a separate hosting decision.
 | History | Observed changes and installation generation history |
 | Installer | Installation and updates; secondary priority |
 
-Only expose functional destinations. Keep generation identifiers internal except where needed for history or explicit historical context. Do not introduce a separate customer slug.
+Only expose functional destinations. Keep generation identifiers and lifecycle controls out of the
+customer card. Use generation identifiers only for history or explicit historical context. Do not
+introduce a separate customer slug.
 
 ## Increment 1 — Application Shell + Overview
 
@@ -64,7 +66,32 @@ Increment 1.2 is planned. The current shell hosts the existing customer detail a
 - Sidebar can be resized and collapsed; light and dark themes remain usable.
 - Overview handles fresh, stale, absent, unknown, failed and no-active-installation cases using existing API semantics.
 - Existing registry workflows remain accessible; no regression in authentication, registration, generation closure, snapshot history or observed changes.
-- No new backend endpoints, worker operations or data-model changes are required. Unsupported actions are not presented as functional.
+- No new backend endpoints, worker operations or data-model changes are required for shell and Overview work. Unsupported actions are not presented as functional.
+
+## Increment 1.2 API constraints
+
+[api.generated.ts](../frontend/src/api.generated.ts) supplies schema and operation types generated from OpenAPI. The generic fetch wrappers do not infer response types from URLs or decode schemas at runtime. Routes below are under `/api/v1` and use administrator Web sessions. See [api.py](../backend/src/lza_registry/api.py), [schemas.py](../backend/src/lza_registry/schemas.py), [snapshot_view.py](../backend/src/lza_registry/snapshot_view.py), [changes.py](../backend/src/lza_registry/changes.py), [jobs.py](../backend/src/lza_registry/jobs.py) and [workers.py](../backend/src/lza_registry/workers.py).
+
+| UI element | Available data | Limit |
+| --- | --- | --- |
+| Identity, search, header and registration | GET /customers and GET /customers/{id} return CustomerResponse with ID, display name, expected management account, home region, installer stack name and created_at. POST /customers opens the first unbound generation. | List provides no active status, version, receipt or resource fields. Target account and region are registered expectations. |
+| Active installation, row status and receipt | GET /customers/{id}/status gives active GenerationDetail with stack binding, last_received_at, snapshot stale and current_view. | For a known customer, 404 `No active generation` means there is no active generation. Distinguish missing customer and read failure. An active generation may have no verified stack binding or snapshots. |
+| Resources, mismatch, attention | current_view provides configured/deployed versions, installer stack, installer pipeline, configuration pipeline and repository. ObservedValue has value, last_observed_value, latest_outcome, observed_at, age_seconds and stale. | No latest-attempt timestamp or error code in ObservedValue. No dedicated attention summary or pipeline diagnostics. The newest raw payload by receipt may differ from latest comparable evidence or latest resource attempt. |
+| Changes preview and counts | GET /changes accepts customer, generation, severity, receipt-time since, limit and offset. Returns items and total, with before/after, severity, receipt, nullable observed time and actor unknown. | Existing global seven-day sample is capped at 200 items. Per-customer counts from that sample are lower bounds, including 0+, when truncated. Warning presence is known only for sampled items. |
+| Generation management and history | GET /customers/{id}/generations and its /{generation_id} detail, /changes and /snapshots. POST /customers/{id}/generations/{generation_id}/close takes a reason. | History is scoped to a generation; closure retains it. ABSENT never closes a generation. |
+| Publication and worker availability | GET/POST /customers/{id}/jobs, GET /jobs/{job_id}, GET /workers?customer_id=… give enqueue, job states/errors and worker assignment/presence/readiness. | Only status.publish is enqueueable. A queueable request may lack an online eligible worker. No registry-wide job feed or full job logs UI. |
+
+Snapshot receipt age, resource evidence age, collection outcome and job status require independent labels. GenerationDetail.stale is receipt-based (server default 24 hours, configurable). ObservedValue.stale reflects retained historical evidence with a non-observed latest outcome. Old observed values can have stale=false. Confirmed ABSENT can have a null current value with historical evidence, while versions can retain historical installer-derived values. Missing evidence is unknown. A new receipt or successful job can coexist with stale or absent resources. See [Registry Contract v2](registry-contract.md#current-state-history-and-changes) and [status.publish design](job-execution-design.md#11-the-first-slice-framework--statuspublish).
+
+Show initial loading, no customers, no matches, no active generation, no snapshots and no changes distinctly. Keep same-customer cached results during refetch and enqueue, with a separate retryable error for failed reads. Distinguish unavailable counts and unresolved row status from zero or healthy. Keep job pending/failure, polling errors and worker availability separate. A 401 returns to sign-in.
+
+## Increment 1.2 open decisions
+
+- **Status read cost and coverage.** Every customer status request projects that generation's snapshot history. Bounded concurrency and loading visible rows first limit demand, but filtered results over unresolved customers are incomplete. Approve a visibly partial filter or budget a full-fleet scan before promising exhaustive results. Avoid refetching every cached row on every tick.
+- **Classification.** Agree explicit stack and pipeline failure states and handling of last-known failures. Define whether the Stale filter covers old receipts, stale resource evidence or either. No per-resource age threshold or latest collection error code is present in the current projection; use returned outcome and age. Warning events and collection failures have separate meanings.
+- **Navigation.** Hash navigation shipped in Increment 1.1. A clean-path hosting fallback remains a separate deployment decision. Retain Workers through a functional administrative entry point even if excluded from primary navigation. Decide whether existing Changes data warrants a global destination now. Customer job lists support a later customer Jobs tab without a registry-wide jobs feed.
+- **Lifecycle freshness.** Invalidate active status on closure and publication. Keep normal reads independent of job polling because intake can commit before completion or lease loss. Do not let a cached historical generation substitute for active status.
+- **Verification.** Follow the open [acceptance checks](phase-0-acceptance.md) for browser navigation, deployed serving, keyboard resize, dark-theme contrast and end-to-end workflow acceptance.
 
 ## Later increments
 

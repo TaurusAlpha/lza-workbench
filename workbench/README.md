@@ -148,8 +148,8 @@ The table lists the flags most useful to remember, not every available option. R
 | `lza installer deploy` | Create or update the installer CloudFormation stack. | `--dry-run`, `--force` |
 | `lza installer import` | Reconcile deployed installer parameters and template data into the workspace. | `--installer-stack-name`, `--dry-run` |
 | `lza config init` | Create local LZA configuration from a bundled template. | `--template`, `--dry-run`, `--force` |
-| `lza config pull` | Synchronize remote configuration into the local workspace. Alias: `download`. | `--dry-run`, `--force`, `--extract` / `--no-extract` |
-| `lza config push` | Synchronize local configuration to the configured remote repository. Alias: `upload`. | `--dry-run`, `--force` |
+| `lza config pull` | Synchronize remote configuration into the local workspace. | `--dry-run`, `--force`, `--extract` / `--no-extract` |
+| `lza config push` | Synchronize local configuration to the configured remote repository. | `--dry-run`, `--force` |
 | `lza config deploy` | Push configuration, start its pipeline, and optionally watch it. | `--dry-run`, `--no-watch`, `--verbose` |
 | `lza pipeline start` | Start a configured LZA pipeline without synchronizing configuration. | `--pipeline-name`, `--dry-run`, `--allow-concurrent` |
 | `lza pipeline watch` | Monitor an existing pipeline execution. | `--pipeline-name`, `--execution-id`, `--poll-interval`, `--verbose` |
@@ -224,8 +224,7 @@ lza worker run
 
 Registration saves the server-issued identity and individual credential with the local bindings
 in user-owned `~/.config/lza-workbench/worker.yaml` (0600). Keep the file outside workspaces and
-Git repositories. Treat it as a secret. If updating from Phase 0, move the old worker file aside
-and bind each workspace again. The previous worker YAML format is unsupported.
+Git repositories. Treat it as a secret.
 
 Omit `--workspace-dir` when inside the workspace. Repeat bind for other customers of the same
 registry. Optional local `aws_profile` and `role_arn` values override workspace settings. Set

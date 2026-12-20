@@ -94,13 +94,12 @@ def _snapshot_conflict_message(detail: str) -> str:
     return f"{guidance} Registry detail: {backend_detail}"
 
 
-def _send_snapshot(url: str, snapshot_json: str, token: SecretStr, *, lease_token: str | None = None) -> None:
+def _send_snapshot(url: str, snapshot_json: str, token: SecretStr, *, lease_token: str) -> None:
     secret = token.get_secret_value()
     if not secret or not secret.isascii() or any(not char.isprintable() or char.isspace() for char in secret):
         raise RegistryAuthenticationError("Registry token is invalid. Check worker enrollment.")
     headers = {"Authorization": f"Bearer {secret}", "Content-Type": "application/json"}
-    if lease_token is not None:
-        headers["X-Worker-Lease"] = lease_token
+    headers["X-Worker-Lease"] = lease_token
     try:
         with httpx2.Client(
             trust_env=url.startswith("https://"),

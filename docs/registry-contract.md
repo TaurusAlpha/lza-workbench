@@ -103,22 +103,51 @@ for `OBSERVED`/`ABSENT`). A newer `ABSENT` reports no current value while retain
 observed value as history. A newer failed attempt updates visibility and keeps the last comparable
 value stale. Older evidence can be stored but cannot regress current state or change baselines.
 
-Observed Changes are derived from snapshots at read time and never cross generation boundaries.
-The generation route and registry-wide `/api/v1/changes` feed are paginated newest first; feed
-filters include customer, generation, severity, and receipt-time `since`. Existing change
-classification, settled-state handling, actor attribution, and receipt-time presentation remain
-unchanged. Changes are detected only when a snapshot is published, so freshness is bounded by the
-last accepted snapshot.
+Observed Changes are derived at read time from append-only snapshots. Keep a separate comparable
+baseline per resource and generation. Compare only `OBSERVED` and `ABSENT`.
+`ACCESS_DENIED`, `AUTH_UNAVAILABLE`, `COLLECTION_FAILED` and `NOT_COLLECTED` are visibility
+gaps. They do not change the baseline or produce a change. Ignore intermediate stack statuses
+ending in `_IN_PROGRESS` and pipeline statuses `InProgress` and `Stopping`.
+
+The generation route and registry-wide `/api/v1/changes` feed paginate newest first by the
+newer snapshot's receipt time. The registry-wide feed accepts customer and generation filters,
+severity and receipt-time `since`. Each item carries generation ID, field, category, severity,
+previous and current values, snapshot references, receipt time, observation time if available,
+and actor. Detection is bounded by the last accepted snapshot. Scheduled publication is a
+separate decision.
+
+### Observed Changes rules
+
+| Published field or resource | Reported change | Category | Severity |
+|---|---|---|---|
+| `schema_version`, `customer_id`, `management_account_id`, `home_region` | None. Schema version is fixed to v2. Identity and scope are enforced at intake. | — | Excluded |
+| `configured_lza_version`, `deployed_lza_version` | Report each version independently when its comparable value changes. Use the installer stack outcome for both, as the current view does. Treat `release/` as a branch prefix. | Version change | Informational |
+| Installer stack `name`, `stack_id` | None. Intake checks target identity and rejects a different stack ID with `409` once one is recorded. `ABSENT` does not change binding. | — | Excluded |
+| Installer stack `status` | Report a transition between settled statuses. | Stack status change | Informational. Warning when the new status indicates failure or rollback. |
+| Any resource (installer stack, configuration repository, either pipeline) | Report a transition from `OBSERVED` to `ABSENT`, and from `ABSENT` back to `OBSERVED`. | Resource absent / reappeared | Warning when absent. Informational when it reappears. |
+| Configuration repository `type`, `location` | Report a change of type or normalized location. Combine both into one entry when they change in the same snapshot. | Repository change | Informational |
+| Installer and configuration pipeline `name` | Report a name change. Start a new result baseline for that pipeline name. | Pipeline identity change | Informational |
+| Installer and configuration pipeline `status`, `execution_id` | Report when the settled result changes, including entry into `Failed` and recovery. Include execution IDs as context. A new execution with the same result adds no entry. | Pipeline result change | Warning on entry into `Failed`. Informational otherwise. |
+| Each resource's `observation.outcome`, `observed_at`, `last_attempt_at` | No standalone changes. The outcome determines comparability. `observed_at` supplies the observation time. | — | Excluded |
+
+Notes:
+
+- A null field leaves its last comparable baseline in place. A change is reported at the time the
+  difference was seen; the exact time and cause of the underlying change remain unknown, and the
+  actor is currently unknown.
+- Later, reported local operation outcomes (CLI, Web, or worker) can be related to an observed
+  change when both refer to the same installation and there is supporting evidence, such as a
+  matching pipeline execution ID. The operation report explains what Workbench attempted; the
+  observed change remains a separate fact about what AWS reported. A nearby operation alone does
+  not establish who caused a change.
 
 ## Greenfield development policy
 
 Backward compatibility with earlier application versions, database schemas, snapshot formats,
 workspace metadata, or API contracts is not required unless the project owner requests it.
 Alembic remains the schema-management mechanism. The consolidated initial revision defines
-the unique management account and worker access policy for fresh installations. Phase 0.2 has no
-upgrade or backfill for databases created from earlier revisions.
-Existing development databases may be recreated by the owner when needed. This implementation
-does not reset or modify any existing database.
+the unique management account and worker access policy for fresh installations. There is no upgrade or backfill for databases created from earlier revisions.
+Normal startup preserves data. Only an explicit, authorized development reset recreates the database.
 
 ## Workbench, frontend and onboarding
 
@@ -136,4 +165,4 @@ Connected init uses `POST /api/v1/worker/onboard`. The Registry trusts the enrol
 AWS verification. For a known account, onboarding checks region, installer name, active stack ARN
 and access blocks. With no active generation, onboarding can open a successor using the same closure timing and
 installer evidence rules as snapshot intake. See the
-[job execution design](job-execution-design.md#phase-02--aws-native-customer-onboarding).
+[job execution design](job-execution-design.md#aws-native-customer-onboarding).

@@ -1,4 +1,10 @@
-# Manual acceptance through Phase 0.2
+# Phase 0 manual acceptance
+
+The owner confirmed login, logout and worker enrollment. Automated checks cover bootstrap and
+session persistence across restart, CSRF, credential separation, rate limiting, revocation,
+expired-session replay and onboarding through publication on disposable PostgreSQL with mocked
+AWS reads. These checks do not close the outstanding browser, deployed Registry or live AWS
+scenarios below. Record evidence without secrets.
 
 Use a fresh disposable Registry database with the current backend and frontend behind a trusted
 HTTPS endpoint. Loopback HTTP works for a same-machine development check. Keep the
@@ -99,7 +105,7 @@ upload can add a snapshot even if completion is later interrupted.
 Open `/#/customers/{customer_id}` before sign-in, sign in, navigate to `/#/workers`, and use
 browser Back and Forward. Test an invalid customer link. In both themes, check sidebar search,
 resize and collapse, customer selection, access management and queued/success/failure display.
-Check lifecycle and history on disposable records and session behavior on reload or expired
+Check lifecycle via the authenticated Registry API on disposable records and verify history in the UI. The customer card has no generation lifecycle controls. Check session behavior on reload or expired
 administrator session. Verify reload preserves the session, logout revokes it, and expired sessions
 return to sign-in without changing the hash destination. The customer tab routes and active Overview belong to Increment 1.2.
 

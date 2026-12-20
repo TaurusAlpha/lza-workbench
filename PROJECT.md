@@ -193,7 +193,7 @@ from local workspace readiness and are validated by the feature actions that req
 
 The central frontend is customer-centric. The shipped application shell supports hash-based
 customer and Workers links, customer search, sidebar resizing and collapse, and light and dark
-themes. Customer tabs and the active-evidence Overview follow in Increment 1.2. Expose meaningful
+themes. Keep generation IDs and lifecycle controls out of the customer card. Expose meaningful
 LZA actions and preserve separate history, resource evidence and job outcomes.
 
 The central interface uses an outbound local worker. Workbench accepts HTTP for development
@@ -249,7 +249,7 @@ General principles:
 - Avoid duplicate commands that provide overlapping workflow semantics.
 - Keep explicit control available for operations such as synchronization, execution, and monitoring.
 
-The current command set, detailed command behavior, unresolved command-design decisions, and implementation status are maintained in `TODO.md`.
+Use the READMEs for implemented command usage and `TODO.md` for outstanding work.
 
 ## Registry authentication
 
@@ -266,8 +266,8 @@ The project evolves rapidly.
 Documentation therefore has intentionally separate responsibilities:
 
 - `PROJECT.md` defines durable project identity and architectural invariants.
-- `TODO.md` maintains the command inventory, planned feature work, improvements, and unresolved
-  decisions. Completed items may remain checked until they are manually verified and removed.
+- `TODO.md` tracks outstanding work, unverified acceptance and unresolved decisions. Preserve
+  durable requirements in canonical docs before removing completed items.
 - `ROADMAP.md` records possible product directions that require discussion before becoming
   implementation work in `TODO.md`.
 - `AGENTS.md` defines the current implementation and coding baseline for AI-assisted development.
@@ -298,36 +298,7 @@ Examples include:
 
 Feature behavior, individual commands, implementation details, repository refactors, and temporary design decisions belong elsewhere.
 
-## Technical Direction
+Product directions belong in [ROADMAP.md](ROADMAP.md). Concrete work belongs in [TODO.md](TODO.md).
 
-The current implementation uses:
-
-- Python
-- Typer
-- Pydantic
-- boto3
-- FastAPI
-- ruamel.yaml
-- Rich
-- pytest
-- Uvicorn
-- uv
-
-These are implementation choices rather than permanent architectural requirements unless explicitly promoted to an architectural constraint.
-
-## Future Direction
-
-Natural areas of future development include:
-
-- LZA configuration validation;
-- version-aware schemas;
-- pipeline monitoring and diagnostics;
-- config diff/reporting;
-- configuration generators;
-- security and policy pack integration;
-- optional LZA-focused MCP/AI assistance;
-- authenticated multi-user access to the central registry.
-
-Product directions belong in `ROADMAP.md`; concrete implementation work belongs in `TODO.md`.
-
-AI should assist with analysis, generation, validation, and troubleshooting. It should not become the primary autonomous execution mechanism for customer environments.
+AI should assist with analysis, generation, validation and troubleshooting. It should not become
+the primary autonomous execution mechanism for customer environments.
