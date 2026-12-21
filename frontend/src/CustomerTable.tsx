@@ -19,14 +19,52 @@ function age(seconds: number | null) {
   return `${Math.floor(seconds / 86400)} d ago`;
 }
 
-export function Observation({ observation, value, monospace }: {
-  observation: CurrentView[keyof CurrentView]; value: string | null | undefined; monospace?: boolean;
+export type ObservationStatusTone = 'healthy' | 'failed' | 'stale' | 'neutral';
+
+export function classifyObservationStatus(
+  observation: CurrentView[keyof CurrentView],
+  value: string | null | undefined,
+  kind?: 'stack' | 'pipeline' | 'repository',
+): ObservationStatusTone {
+  if (observation.stale || (observation.latest_outcome && observation.latest_outcome !== 'OBSERVED' && observation.latest_outcome !== 'ABSENT')) {
+    return 'stale';
+  }
+  if (observation.latest_outcome !== 'OBSERVED' || !value) {
+    return 'neutral';
+  }
+  if (kind === 'stack') {
+    if (value === 'CREATE_COMPLETE' || value === 'UPDATE_COMPLETE' || value === 'IMPORT_COMPLETE') return 'healthy';
+    if (value.includes('FAILED') || value.includes('ROLLBACK')) return 'failed';
+  }
+  if (kind === 'pipeline') {
+    if (value === 'Succeeded') return 'healthy';
+    if (value === 'Failed' || value === 'Stopped') return 'failed';
+  }
+  return 'neutral';
+}
+
+function sameCheckWindow(observedAt: string | null | undefined, referenceTimestamp: string | null | undefined) {
+  if (!observedAt || !referenceTimestamp) return false;
+  const observedMs = Date.parse(observedAt);
+  const referenceMs = Date.parse(referenceTimestamp);
+  return Number.isFinite(observedMs) && Number.isFinite(referenceMs) && Math.abs(referenceMs - observedMs) <= 120_000;
+}
+
+export function Observation({ observation, value, monospace, referenceTimestamp }: {
+  observation: CurrentView[keyof CurrentView];
+  value: string | null | undefined;
+  monospace?: boolean;
+  referenceTimestamp?: string | null;
 }) {
   const valueClass = [
     'status-field-value',
     monospace ? 'identifier' : '',
     observation.stale ? 'stale-value' : '',
   ].filter(Boolean).join(' ');
+  const showAge = !observation.stale
+    && observation.latest_outcome === 'OBSERVED'
+    && observation.age_seconds !== null
+    && !sameCheckWindow(observation.observed_at, referenceTimestamp);
   return (
     <div className="observation">
       <span className={valueClass}>{value ?? '—'}</span>
@@ -37,10 +75,47 @@ export function Observation({ observation, value, monospace }: {
         </div>
       ) : observation.latest_outcome && observation.latest_outcome !== 'OBSERVED' ? (
         <span className="secondary">{observation.latest_outcome}</span>
-      ) : observation.latest_outcome === 'OBSERVED' && observation.age_seconds !== null && (
+      ) : showAge && (
         <span className="secondary">Observed {age(observation.age_seconds)}</span>
       )}
     </div>
+  );
+}
+
+export function VersionSummary({ configured, deployed }: {
+  configured: CurrentView['configured_lza_version']; deployed: CurrentView['deployed_lza_version'];
+}) {
+  const configuredVersion = configured.value?.replace(/^release\//, '');
+  const deployedVersion = deployed.value?.replace(/^release\//, '');
+  const mismatch = Boolean(configuredVersion && deployedVersion && configuredVersion !== deployedVersion);
+  const stale = configured.stale || deployed.stale;
+  const label = mismatch
+    ? `LZA cfg ${configuredVersion} / dep ${deployedVersion}`
+    : configuredVersion && deployedVersion
+      ? `LZA ${deployedVersion}`
+      : deployedVersion
+        ? `LZA dep ${deployedVersion}`
+        : configuredVersion
+          ? `LZA cfg ${configuredVersion}`
+          : 'LZA —';
+  const outcome = !configuredVersion && !deployedVersion
+    ? (configured.latest_outcome && configured.latest_outcome !== 'OBSERVED'
+      ? configured.latest_outcome
+      : deployed.latest_outcome && deployed.latest_outcome !== 'OBSERVED'
+        ? deployed.latest_outcome
+        : null)
+    : null;
+  const className = [
+    'version-summary',
+    mismatch ? 'version-mismatch' : '',
+    stale ? 'stale-value' : '',
+  ].filter(Boolean).join(' ');
+  return (
+    <span className={className} title={mismatch ? 'Configured and deployed LZA versions differ' : undefined}>
+      <span>{label}</span>
+      {stale && <span className="stale-note">stale</span>}
+      {outcome && <span className="secondary">{outcome}</span>}
+    </span>
   );
 }
 
@@ -78,6 +153,7 @@ export function RecentChangeCount({ customerId, recent, loading }: {
   loading: boolean;
 }) {
   const { count, warning } = recent?.byCustomer.get(customerId) ?? { count: 0, warning: false };
+  if (recent && !recent.truncated && count === 0) return null;
   const description = recent
     ? `${recent.truncated ? 'At least ' : ''}${count} observed changes in the last 7 days`
     : loading ? 'Loading recent change count' : 'Recent change count unavailable';
@@ -88,7 +164,7 @@ export function RecentChangeCount({ customerId, recent, loading }: {
       : 'changes-count';
   return (
     <div className={className} title={description}>
-      <span aria-hidden="true">{recent ? (recent.truncated ? `${count}+` : count || '—') : (loading ? '…' : 'N/A')}</span>
+      <span aria-hidden="true">{recent ? (recent.truncated ? `${count}+` : count) : (loading ? '…' : 'N/A')}</span>
       <VisuallyHidden>{description}</VisuallyHidden>
       {warning && <span className="changes-warning-label">Warning</span>}
     </div>

@@ -1,5 +1,5 @@
 import {
-  Alert, Badge, Button, Drawer, Loader, PasswordInput, TextInput, useMantineColorScheme,
+  Alert, Button, Drawer, Loader, PasswordInput, TextInput, useMantineColorScheme,
 } from '@mantine/core';
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -82,10 +82,11 @@ function customerHash(id: string) {
 const MIN_WIDTH = 240;
 const MAX_WIDTH = 460;
 
-function CustomerWorkspace({ route, collapsed, onExpandSidebar, onUnauthorized }: {
+function CustomerWorkspace({ route, collapsed, onExpandSidebar, onToggleSidebar, onUnauthorized }: {
   route: Exclude<Route, { page: 'workers' }>;
   collapsed: boolean;
   onExpandSidebar: () => void;
+  onToggleSidebar: () => void;
   onUnauthorized: () => void;
 }) {
   const customerId = route.page === 'customers' ? route.customerId : undefined;
@@ -170,10 +171,26 @@ function CustomerWorkspace({ route, collapsed, onExpandSidebar, onUnauthorized }
 
   return (
     <div className="workspace">
+      {collapsed && (
+        <div className="sidebar-collapsed-rail">
+          <Button variant="subtle" color="gray" size="compact-xs"
+            aria-label="Show customer sidebar" title="Show customer sidebar"
+            aria-expanded={false} aria-controls="customer-sidebar"
+            onClick={onToggleSidebar}>
+            <span className="sidebar-toggle-icon" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
       <aside id="customer-sidebar" className="customer-sidebar" aria-label="Customer sidebar"
         style={{ width }} hidden={collapsed}>
         <div className="sidebar-heading">
           <h2>Customers</h2>
+          <Button variant="subtle" color="gray" size="compact-xs"
+            aria-label="Hide customer sidebar" title="Hide customer sidebar"
+            aria-expanded={!collapsed} aria-controls="customer-sidebar"
+            onClick={onToggleSidebar}>
+            <span className="sidebar-toggle-icon" aria-hidden="true" />
+          </Button>
         </div>
         <div className="sidebar-content">
           <TextInput aria-label="Search customers by name, ID, or home region"
@@ -249,8 +266,7 @@ function CustomerWorkspace({ route, collapsed, onExpandSidebar, onUnauthorized }
       )}
       <div className="workspace-detail" key={customerId ?? route.page}>
         {selected ? (
-          <CustomerDetail customer={selected}
-            onBack={() => { window.location.hash = customersHash; }} onUnauthorized={onUnauthorized} />
+          <CustomerDetail customer={selected} onUnauthorized={onUnauthorized} />
         ) : (
           <main className="dashboard">
             {route.page === 'invalid' ? (
@@ -361,15 +377,6 @@ export function Registry() {
   return (
     <>
       <header className="masthead">
-        {session && !checking && route.page !== 'workers' && (
-          <Button variant="subtle" color="gray" size="compact-sm"
-            aria-label={sidebarCollapsed ? 'Show customer sidebar' : 'Hide customer sidebar'}
-            title={sidebarCollapsed ? 'Show customer sidebar' : 'Hide customer sidebar'}
-            aria-expanded={!sidebarCollapsed} aria-controls="customer-sidebar"
-            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}>
-            <span className="sidebar-toggle-icon" aria-hidden="true" />
-          </Button>
-        )}
         <span className="brand">LZA Workbench</span>
         {session && (
           <nav className="masthead-nav" aria-label="Main navigation">
@@ -390,7 +397,7 @@ export function Registry() {
           </Button>
           {session && (
             <>
-              <Badge variant="default">Administrator</Badge>
+              <span className="masthead-role">Administrator</span>
               <Button variant="subtle" size="compact-sm" loading={signingOut} onClick={() => void signOut()}>Sign out</Button>
             </>
           )}
@@ -405,7 +412,9 @@ export function Registry() {
             </div>
           ) : (
             <CustomerWorkspace route={route} collapsed={sidebarCollapsed}
-              onExpandSidebar={() => setSidebarCollapsed(false)} onUnauthorized={onUnauthorized} />
+              onExpandSidebar={() => setSidebarCollapsed(false)}
+              onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
+              onUnauthorized={onUnauthorized} />
           )}
         </QueryClientProvider>
       ) : <SignIn expired={rejected} onSubmit={() => {

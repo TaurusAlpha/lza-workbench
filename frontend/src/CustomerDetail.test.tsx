@@ -31,8 +31,7 @@ function renderDetail(
   return renderToStaticMarkup(
     <MantineProvider>
       <QueryClientProvider client={queryClient}>
-        <CustomerDetail customer={customer} onBack={() => undefined}
-          onUnauthorized={() => undefined} />
+        <CustomerDetail customer={customer} onUnauthorized={() => undefined} />
       </QueryClientProvider>
     </MantineProvider>,
   );
@@ -52,7 +51,7 @@ const activeGeneration: Generation = {
 test('shows installation status with readable labels', () => {
   const html = renderDetail([activeGeneration]);
   expect(html).toContain('Installation status');
-  expect(html).toContain('Installation 1 · ACTIVE');
+  expect(html).toContain('More');
   expect(html.match(/>ACTIVE<\/span>/g)?.length).toBe(1);
 });
 
@@ -66,7 +65,7 @@ test('explains customers with no active generation while retaining closed histor
   };
   const html = renderDetail([closed]);
   expect(html).toContain('No active installation');
-  expect(html).toContain('Installation 1 · CLOSED');
+  expect(html).toContain('>CLOSED</span>');
 });
 
 test('shows publication state and safe failure details', () => {

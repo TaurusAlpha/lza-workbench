@@ -1,11 +1,11 @@
-import { Alert, Badge, Button, Drawer, Loader, Menu, NativeSelect, TextInput } from '@mantine/core';
+import { Alert, Badge, Button, Drawer, Loader, Menu, TextInput } from '@mantine/core';
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { CustomerWorkers } from './Workers';
 import type { FormEvent } from 'react';
 import type { components, operations } from './api.generated';
 import { readRegistry, postRegistry, Unauthorized } from './registryApi';
-import { Observation, ObservedChangesList, Versions } from './CustomerTable';
+import { classifyObservationStatus, Observation, ObservedChangesList, VersionSummary } from './CustomerTable';
 
 type Customer = components['schemas']['CustomerResponse'];
 type Generation = components['schemas']['GenerationResponse'];
@@ -95,9 +95,8 @@ function PublishStatus({ customerId, onUnauthorized }: {
   );
 }
 
-export function CustomerDetail({ customer, onBack, onUnauthorized }: {
+export function CustomerDetail({ customer, onUnauthorized }: {
   customer: Customer;
-  onBack: () => void;
   onUnauthorized: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -202,14 +201,17 @@ export function CustomerDetail({ customer, onBack, onUnauthorized }: {
   const detailError = generationQuery.error ?? changesQuery.error ?? snapshotsQuery.error;
 
   const showDistinctId = customer.id.toLowerCase() !== customer.display_name.trim().toLowerCase();
+  const view = generationDetail?.current_view;
+  const lastChecked = generationDetail?.last_received_at ?? null;
+  const stackValue = view?.installer_stack.value?.status;
+  const installerPipelineValue = view?.installer_pipeline.value?.status;
+  const configPipelineValue = view?.configuration_pipeline.value?.status;
+  const repoValue = view?.configuration_repository.value?.location ?? view?.configuration_repository.value?.type;
 
   return (
     <main className="dashboard">
       <div className="page-heading">
         <div className="page-heading-main">
-          <Button variant="subtle" size="compact-sm" onClick={onBack} style={{ justifySelf: 'start', marginInlineStart: -8 }}>
-            ← Customers
-          </Button>
           <h1>{customer.display_name}</h1>
           <div className="customer-subtitle" aria-label="Customer target">
             {showDistinctId && (
@@ -217,7 +219,12 @@ export function CustomerDetail({ customer, onBack, onUnauthorized }: {
             )}
             <span className="customer-subtitle-item">Account <code className="identifier">{customer.expected_management_account_id}</code></span>
             <span className="customer-subtitle-item">Region <code className="identifier">{customer.expected_home_region}</code></span>
-            <span className="customer-subtitle-item">Stack <code className="identifier">{customer.expected_installer_stack_name}</code></span>
+            {view && (
+              <VersionSummary
+                configured={view.configured_lza_version}
+                deployed={view.deployed_lza_version}
+              />
+            )}
           </div>
         </div>
         <PublishStatus customerId={customer.id} onUnauthorized={onUnauthorized} />
@@ -278,6 +285,11 @@ export function CustomerDetail({ customer, onBack, onUnauthorized }: {
                   {selectedGeneration.closed_reason && (
                     <div><span className="secondary">Closure reason</span><span>{selectedGeneration.closed_reason}</span></div>
                   )}
+                  {activeGeneration && (
+                    <Button variant="subtle" size="compact-xs" onClick={() => setSelectedGenerationId(activeGeneration.id)}>
+                      Return to active
+                    </Button>
+                  )}
                 </div>
               )}
 
@@ -287,45 +299,53 @@ export function CustomerDetail({ customer, onBack, onUnauthorized }: {
                   {errorText(detailError)}
                 </Alert>
               )}
-              {generationDetail && (
+              {generationDetail && view && (
                 <div className="current-status" aria-label="LZA deployment state">
-                  <div className="status-field">
-                    <span className="status-field-label">LZA version</span>
-                    <Versions
-                      configured={generationDetail.current_view.configured_lza_version}
-                      deployed={generationDetail.current_view.deployed_lza_version}
-                    />
-                  </div>
-                  <div className="status-field">
-                    <span className="status-field-label">Installer stack</span>
-                    <Observation
-                      observation={generationDetail.current_view.installer_stack}
-                      value={generationDetail.current_view.installer_stack.value?.status}
-                    />
-                  </div>
-                  <div className="status-field">
-                    <span className="status-field-label">Installer pipeline</span>
-                    <Observation
-                      observation={generationDetail.current_view.installer_pipeline}
-                      value={generationDetail.current_view.installer_pipeline.value?.status}
-                    />
-                  </div>
-                  <div className="status-field">
-                    <span className="status-field-label">Configuration pipeline</span>
-                    <Observation
-                      observation={generationDetail.current_view.configuration_pipeline}
-                      value={generationDetail.current_view.configuration_pipeline.value?.status}
-                    />
-                  </div>
-                  <div className="status-field">
-                    <span className="status-field-label">Configuration repository</span>
-                    <Observation
-                      observation={generationDetail.current_view.configuration_repository}
-                      value={generationDetail.current_view.configuration_repository.value?.location
-                        ?? generationDetail.current_view.configuration_repository.value?.type}
-                      monospace
-                    />
-                  </div>
+                  {([
+                    {
+                      label: 'Installer stack',
+                      observation: view.installer_stack,
+                      value: stackValue,
+                      tone: classifyObservationStatus(view.installer_stack, stackValue, 'stack'),
+                      monospace: false,
+                    },
+                    {
+                      label: 'Installer pipeline',
+                      observation: view.installer_pipeline,
+                      value: installerPipelineValue,
+                      tone: classifyObservationStatus(view.installer_pipeline, installerPipelineValue, 'pipeline'),
+                      monospace: false,
+                    },
+                    {
+                      label: 'Configuration pipeline',
+                      observation: view.configuration_pipeline,
+                      value: configPipelineValue,
+                      tone: classifyObservationStatus(view.configuration_pipeline, configPipelineValue, 'pipeline'),
+                      monospace: false,
+                    },
+                    {
+                      label: 'Repository',
+                      observation: view.configuration_repository,
+                      value: repoValue,
+                      tone: classifyObservationStatus(view.configuration_repository, repoValue, 'repository'),
+                      monospace: true,
+                    },
+                  ] as const).map((field) => {
+                    const cardClass = field.tone === 'neutral'
+                      ? 'status-field'
+                      : `status-field status-field-${field.tone}`;
+                    return (
+                      <div className={cardClass} key={field.label}>
+                        <span className="status-field-label">{field.label}</span>
+                        <Observation
+                          observation={field.observation}
+                          value={field.value}
+                          monospace={field.monospace}
+                          referenceTimestamp={lastChecked}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               )}
               <div className="generation-secondary">
@@ -333,30 +353,34 @@ export function CustomerDetail({ customer, onBack, onUnauthorized }: {
                   <Button size="xs" variant="default" onClick={() => setChangesOpen(true)}>Observed changes</Button>
                   <Button size="xs" variant="default" onClick={() => setSnapshotsOpen(true)}>Check history</Button>
                 </div>
-                <div className="generation-secondary-group">
-                  {generations.length > 0 && (
-                    <NativeSelect
-                      size="xs"
-                      aria-label="Generation history"
-                      value={selectedGenerationId}
-                      onChange={(event) => setSelectedGenerationId(event.currentTarget.value)}
-                      data={generations.map((generation, index) => ({
-                        value: generation.id,
-                        label: `Installation ${index + 1} · ${generation.status}`,
-                      }))}
-                    />
-                  )}
-                  {selectedGeneration?.status === 'ACTIVE' && (
+                {generations.length > 0 && (
+                  <div className="generation-secondary-group">
                     <Menu position="bottom-end" withinPortal>
                       <Menu.Target>
-                        <Button variant="subtle" color="gray" size="xs">Manage</Button>
+                        <Button variant="subtle" color="gray" size="xs" aria-label="Generation history and actions">More</Button>
                       </Menu.Target>
                       <Menu.Dropdown>
-                        <Menu.Item color="red" onClick={() => setCloseOpen(true)}>Close generation</Menu.Item>
+                        <Menu.Label>Installations</Menu.Label>
+                        {generations.map((generation, index) => (
+                          <Menu.Item
+                            key={generation.id}
+                            fw={generation.id === selectedGenerationId ? 600 : undefined}
+                            onClick={() => setSelectedGenerationId(generation.id)}
+                          >
+                            {`Installation ${index + 1} · ${generation.status}`}
+                            {generation.id === selectedGenerationId ? ' (viewing)' : ''}
+                          </Menu.Item>
+                        ))}
+                        {selectedGeneration?.status === 'ACTIVE' && (
+                          <>
+                            <Menu.Divider />
+                            <Menu.Item color="red" onClick={() => setCloseOpen(true)}>Close generation</Menu.Item>
+                          </>
+                        )}
                       </Menu.Dropdown>
                     </Menu>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             </>
           )}

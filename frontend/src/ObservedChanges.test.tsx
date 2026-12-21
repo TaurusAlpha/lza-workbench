@@ -48,7 +48,7 @@ test('highlights a warning for the affected customer only', () => {
   expect(renderCount(page)).toMatch(/class="[^"]*\bchanges-warning\b/);
   expect(renderCount(page)).toContain('>Warning</span>');
   expect(renderCount(page, 'other')).not.toContain('changes-warning');
-  expect(renderCount(page, 'other')).toContain('>—</span>');
+  expect(renderCount(page, 'other')).toBe('');
 });
 
 test('shows an absent value, the receipt tooltip, and Actor unknown in the history', () => {
