@@ -1,15 +1,20 @@
-import { Alert, Button, Drawer, Loader } from '@mantine/core';
+import { Alert, Badge, Button, Drawer, Loader, Menu, NativeSelect, TextInput } from '@mantine/core';
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { CustomerWorkers } from './Workers';
-import type { components } from './api.generated';
+import type { FormEvent } from 'react';
+import type { components, operations } from './api.generated';
 import { readRegistry, postRegistry, Unauthorized } from './registryApi';
+import { Observation, ObservedChangesList, Versions } from './CustomerTable';
 
 type Customer = components['schemas']['CustomerResponse'];
 type Generation = components['schemas']['GenerationResponse'];
+type GenerationDetailResponse = operations['getGeneration']['responses'][200]['content']['application/json'];
+type ChangesPage = operations['listGenerationChanges']['responses'][200]['content']['application/json'];
 type SnapshotHistory = components['schemas']['SnapshotHistoryResponse'];
 
 const registryQueryOptions = { retry: false, refetchOnWindowFocus: false } as const;
+const CHANGE_PAGE_SIZE = 50;
 const utcFormat = new Intl.DateTimeFormat('en', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC',
 });
@@ -60,21 +65,31 @@ function PublishStatus({ customerId, onUnauthorized }: {
   }, [error, onUnauthorized]);
   useEffect(() => {
     if (job?.status !== 'succeeded') return;
-    for (const name of ['customer-generations', 'generation-snapshots']) {
+    for (const name of ['customer-generations', 'generation-detail', 'generation-changes', 'generation-snapshots']) {
       void client.invalidateQueries({ queryKey: [name, customerId] });
     }
     void client.invalidateQueries({ queryKey: ['recent-changes'] });
   }, [client, customerId, job?.id, job?.status]);
 
   return (
-    <div>
-      <Button size="xs" loading={enqueue.isPending} disabled={current.isPending || pending(job)}
+    <div className="publish-control">
+      <Button size="xs" variant="light" loading={enqueue.isPending} disabled={current.isPending || pending(job)}
         onClick={() => enqueue.mutate(enqueue.isError ? enqueue.variables : crypto.getRandomValues(new Uint32Array(4)).join('-'))}>
         Publish status now
       </Button>
-      {job && <div role="status">{job.status} {job.error_code} {job.error_summary}</div>}
+      {job && (
+        <div className="publish-status" role="status">
+          <span>Publish job</span>
+          <Badge size="xs" variant="light" color={pending(job) ? 'blue' : job.status === 'succeeded' ? 'gray' : 'red'}>
+            {job.status}
+          </Badge>
+          {(job.error_code || job.error_summary) && (
+            <span className="publish-error">{[job.error_code, job.error_summary].filter(Boolean).join(' · ')}</span>
+          )}
+        </div>
+      )}
       {error && !(error instanceof Unauthorized) && (
-        <div role="alert">Could not {enqueue.isError ? 'request' : 'check'} publication.</div>
+        <div className="publish-error" role="alert">Could not {enqueue.isError ? 'request' : 'check'} publication.</div>
       )}
     </div>
   );
@@ -85,83 +100,317 @@ export function CustomerDetail({ customer, onBack, onUnauthorized }: {
   onBack: () => void;
   onUnauthorized: () => void;
 }) {
+  const queryClient = useQueryClient();
+  const [selectedGenerationId, setSelectedGenerationId] = useState('');
+  const [changeOffset, setChangeOffset] = useState(0);
+  const [changesOpen, setChangesOpen] = useState(false);
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [closeReason, setCloseReason] = useState('');
+  const [closeError, setCloseError] = useState('');
+  const [closing, setClosing] = useState(false);
 
   const generationsQuery = useQuery({
     ...registryQueryOptions,
-    enabled: snapshotsOpen,
     queryKey: ['customer-generations', customer.id],
     queryFn: ({ signal }) => readRegistry<Generation[]>(
       `/api/v1/customers/${encodeURIComponent(customer.id)}/generations`, signal,
     ),
   });
   const generations = generationsQuery.data ?? [];
-  const generationId = (generations.find((generation) => generation.status === 'ACTIVE')
-    ?? generations[generations.length - 1])?.id;
+  const activeGeneration = generations.find((generation) => generation.status === 'ACTIVE');
+  useEffect(() => {
+    if (generations.length && !generations.some((generation) => generation.id === selectedGenerationId)) {
+      setSelectedGenerationId(activeGeneration?.id ?? generations[generations.length - 1].id);
+    }
+  }, [activeGeneration?.id, generations, selectedGenerationId]);
+  useEffect(() => setChangeOffset(0), [selectedGenerationId]);
+
+  const generationQuery = useQuery({
+    ...registryQueryOptions,
+    queryKey: ['generation-detail', customer.id, selectedGenerationId],
+    queryFn: selectedGenerationId
+      ? ({ signal }) => readRegistry<GenerationDetailResponse>(
+        `/api/v1/customers/${encodeURIComponent(customer.id)}/generations/${encodeURIComponent(selectedGenerationId)}`,
+        signal,
+      )
+      : skipToken,
+  });
+  const changesQuery = useQuery({
+    ...registryQueryOptions,
+    queryKey: ['generation-changes', customer.id, selectedGenerationId, changeOffset],
+    queryFn: selectedGenerationId
+      ? ({ signal }) => {
+        const params = new URLSearchParams({
+          limit: String(CHANGE_PAGE_SIZE),
+          offset: String(changeOffset),
+        });
+        return readRegistry<ChangesPage>(
+          `/api/v1/customers/${encodeURIComponent(customer.id)}/generations/${encodeURIComponent(selectedGenerationId)}/changes?${params}`,
+          signal,
+        );
+      }
+      : skipToken,
+  });
   const snapshotsQuery = useQuery({
     ...registryQueryOptions,
-    queryKey: ['generation-snapshots', customer.id, generationId],
-    queryFn: snapshotsOpen && generationId
+    queryKey: ['generation-snapshots', customer.id, selectedGenerationId],
+    queryFn: selectedGenerationId
       ? ({ signal }) => readRegistry<SnapshotHistory[]>(
-        `/api/v1/customers/${encodeURIComponent(customer.id)}/generations/${encodeURIComponent(generationId)}/snapshots`,
+        `/api/v1/customers/${encodeURIComponent(customer.id)}/generations/${encodeURIComponent(selectedGenerationId)}/snapshots`,
         signal,
       )
       : skipToken,
   });
 
-  const historyError = generationsQuery.error ?? snapshotsQuery.error;
-  const unauthorized = generationsQuery.error instanceof Unauthorized || snapshotsQuery.error instanceof Unauthorized;
+  const unauthorized = [
+    generationsQuery.error,
+    generationQuery.error,
+    changesQuery.error,
+    snapshotsQuery.error,
+  ].some((error) => error instanceof Unauthorized);
   useEffect(() => {
     if (unauthorized) onUnauthorized();
   }, [onUnauthorized, unauthorized]);
+  async function closeGeneration(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setClosing(true);
+    setCloseError('');
+    try {
+      await postRegistry<Generation>(
+        `/api/v1/customers/${encodeURIComponent(customer.id)}/generations/${encodeURIComponent(selectedGenerationId)}/close`,
+        { reason: closeReason.trim() },
+      );
+      await queryClient.invalidateQueries({ queryKey: ['customer-generations', customer.id] });
+      setCloseOpen(false);
+      setCloseReason('');
+    } catch (error) {
+      if (error instanceof Unauthorized) {
+        onUnauthorized();
+      } else {
+        setCloseError(errorText(error));
+      }
+    } finally {
+      setClosing(false);
+    }
+  }
+
+  const generationDetail = generationQuery.data;
+  const changes = changesQuery.data;
   const snapshots = snapshotsQuery.data;
+  const selectedGeneration = generations.find((generation) => generation.id === selectedGenerationId);
+  const detailError = generationQuery.error ?? changesQuery.error ?? snapshotsQuery.error;
+
+  const showDistinctId = customer.id.toLowerCase() !== customer.display_name.trim().toLowerCase();
 
   return (
     <main className="dashboard">
       <div className="page-heading">
-        <div>
-          <Button variant="subtle" size="compact-sm" onClick={onBack}>← Customers</Button>
+        <div className="page-heading-main">
+          <Button variant="subtle" size="compact-sm" onClick={onBack} style={{ justifySelf: 'start', marginInlineStart: -8 }}>
+            ← Customers
+          </Button>
           <h1>{customer.display_name}</h1>
-          <p className="identifier">{customer.id}</p>
+          <div className="customer-subtitle" aria-label="Customer target">
+            {showDistinctId && (
+              <span className="customer-subtitle-item">ID <code className="identifier">{customer.id}</code></span>
+            )}
+            <span className="customer-subtitle-item">Account <code className="identifier">{customer.expected_management_account_id}</code></span>
+            <span className="customer-subtitle-item">Region <code className="identifier">{customer.expected_home_region}</code></span>
+            <span className="customer-subtitle-item">Stack <code className="identifier">{customer.expected_installer_stack_name}</code></span>
+          </div>
         </div>
         <PublishStatus customerId={customer.id} onUnauthorized={onUnauthorized} />
       </div>
 
-      <section className="table-panel customer-target" aria-label="Customer target">
-        <div><span className="secondary">Management account</span><strong className="identifier">{customer.expected_management_account_id}</strong></div>
-        <div><span className="secondary">Home region</span><strong className="identifier">{customer.expected_home_region}</strong></div>
-        <div><span className="secondary">Installer stack</span><strong className="identifier">{customer.expected_installer_stack_name}</strong></div>
-      </section>
-
       <CustomerWorkers customerId={customer.id} onUnauthorized={onUnauthorized} />
 
-      <Button variant="default" mt="md" onClick={() => setSnapshotsOpen(true)}>Snapshot history</Button>
+      {generationsQuery.isPending && <div className="notice" role="status"><Loader size="sm" /> Loading generations…</div>}
+      {generationsQuery.isError && !(generationsQuery.error instanceof Unauthorized) && (
+        <Alert color="red" title="Unable to load generations" role="alert" mt="md">
+          {errorText(generationsQuery.error)}
+          <Button variant="subtle" size="compact-sm" ml="sm" onClick={() => void generationsQuery.refetch()}>Retry</Button>
+        </Alert>
+      )}
+      {generationsQuery.data && (
+        <section className="generation-panel" aria-label="Installation status">
+          <div className="generation-heading">
+            <div className="generation-heading-main">
+              <h2>Installation status</h2>
+              {selectedGeneration ? (
+                <Badge variant="light" color={selectedGeneration.status === 'ACTIVE' ? 'teal' : 'gray'}>
+                  {selectedGeneration.status}
+                </Badge>
+              ) : !activeGeneration && (
+                <p>No active installation.</p>
+              )}
+              {selectedGeneration && !activeGeneration && (
+                <p>No active installation.</p>
+              )}
+            </div>
+            {generationDetail && (
+              <div className="generation-freshness">
+                {generationDetail.last_received_at ? (
+                  <>
+                    <span>Last checked {utcFormat.format(new Date(generationDetail.last_received_at))} UTC</span>
+                    {generationDetail.stale && <Badge size="xs" variant="light" color="orange">Stale</Badge>}
+                  </>
+                ) : (
+                  <span>Not checked yet</span>
+                )}
+              </div>
+            )}
+          </div>
 
-      <Drawer opened={snapshotsOpen} onClose={() => setSnapshotsOpen(false)} title="Snapshot history"
-        position="right" size={720} closeButtonProps={{ 'aria-label': 'Close snapshot history' }}>
+          {!generations.length ? (
+            <p className="changes-empty">No generation history is available.</p>
+          ) : (
+            <>
+              {selectedGeneration?.status === 'CLOSED' && (
+                <div className="generation-meta">
+                  {selectedGeneration.closed_at && (
+                    <div><span className="secondary">Closed</span>
+                      <time dateTime={selectedGeneration.closed_at}>
+                        {utcFormat.format(new Date(selectedGeneration.closed_at))} UTC
+                      </time>
+                    </div>
+                  )}
+                  {selectedGeneration.closed_reason && (
+                    <div><span className="secondary">Closure reason</span><span>{selectedGeneration.closed_reason}</span></div>
+                  )}
+                </div>
+              )}
+
+              {generationQuery.isPending && <div className="notice" role="status"><Loader size="sm" /> Loading generation status…</div>}
+              {detailError && !(detailError instanceof Unauthorized) && (
+                <Alert color="red" title="Unable to load generation history" role="alert" mt="md">
+                  {errorText(detailError)}
+                </Alert>
+              )}
+              {generationDetail && (
+                <div className="current-status" aria-label="LZA deployment state">
+                  <div className="status-field">
+                    <span className="status-field-label">LZA version</span>
+                    <Versions
+                      configured={generationDetail.current_view.configured_lza_version}
+                      deployed={generationDetail.current_view.deployed_lza_version}
+                    />
+                  </div>
+                  <div className="status-field">
+                    <span className="status-field-label">Installer stack</span>
+                    <Observation
+                      observation={generationDetail.current_view.installer_stack}
+                      value={generationDetail.current_view.installer_stack.value?.status}
+                    />
+                  </div>
+                  <div className="status-field">
+                    <span className="status-field-label">Installer pipeline</span>
+                    <Observation
+                      observation={generationDetail.current_view.installer_pipeline}
+                      value={generationDetail.current_view.installer_pipeline.value?.status}
+                    />
+                  </div>
+                  <div className="status-field">
+                    <span className="status-field-label">Configuration pipeline</span>
+                    <Observation
+                      observation={generationDetail.current_view.configuration_pipeline}
+                      value={generationDetail.current_view.configuration_pipeline.value?.status}
+                    />
+                  </div>
+                  <div className="status-field">
+                    <span className="status-field-label">Configuration repository</span>
+                    <Observation
+                      observation={generationDetail.current_view.configuration_repository}
+                      value={generationDetail.current_view.configuration_repository.value?.location
+                        ?? generationDetail.current_view.configuration_repository.value?.type}
+                      monospace
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="generation-secondary">
+                <div className="generation-secondary-group">
+                  <Button size="xs" variant="default" onClick={() => setChangesOpen(true)}>Observed changes</Button>
+                  <Button size="xs" variant="default" onClick={() => setSnapshotsOpen(true)}>Check history</Button>
+                </div>
+                <div className="generation-secondary-group">
+                  {generations.length > 0 && (
+                    <NativeSelect
+                      size="xs"
+                      aria-label="Generation history"
+                      value={selectedGenerationId}
+                      onChange={(event) => setSelectedGenerationId(event.currentTarget.value)}
+                      data={generations.map((generation, index) => ({
+                        value: generation.id,
+                        label: `Installation ${index + 1} · ${generation.status}`,
+                      }))}
+                    />
+                  )}
+                  {selectedGeneration?.status === 'ACTIVE' && (
+                    <Menu position="bottom-end" withinPortal>
+                      <Menu.Target>
+                        <Button variant="subtle" color="gray" size="xs">Manage</Button>
+                      </Menu.Target>
+                      <Menu.Dropdown>
+                        <Menu.Item color="red" onClick={() => setCloseOpen(true)}>Close generation</Menu.Item>
+                      </Menu.Dropdown>
+                    </Menu>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      <Drawer opened={changesOpen} onClose={() => setChangesOpen(false)} title="Observed changes"
+        position="right" size={620} closeButtonProps={{ 'aria-label': 'Close observed changes' }}>
         <h2 className="changes-drawer-heading">{customer.display_name}</h2>
-        {historyError && !(historyError instanceof Unauthorized) ? (
-          <Alert color="red" title="Unable to load snapshot history" role="alert" mt="md">
-            {errorText(historyError)}
-            <Button variant="subtle" size="compact-sm" ml="sm"
-              onClick={() => void (generationsQuery.isError ? generationsQuery.refetch() : snapshotsQuery.refetch())}>
-              Retry
-            </Button>
-          </Alert>
-        ) : generationsQuery.isPending || (generationId && snapshotsQuery.isPending) ? (
-          <div className="notice" role="status"><Loader size="sm" /> Loading snapshots…</div>
-        ) : (!generationId || snapshots?.length === 0) && (
-          <p className="changes-empty">No snapshots available.</p>
+        <p className="changes-note">
+          Changes are detected between status checks within this installation. They appear when a new status check is published.
+        </p>
+        {changesQuery.isPending && <div className="notice" role="status"><Loader size="sm" /> Loading observed changes…</div>}
+        {changes && <ObservedChangesList changes={changes.items} />}
+        {changes && changes.total > 0 && (
+          <div className="changes-pagination">
+            <span>{changeOffset + 1}–{changeOffset + changes.items.length} of {changes.total} changes</span>
+            <div>
+              <Button variant="default" size="compact-sm" disabled={changeOffset === 0}
+                onClick={() => setChangeOffset(changeOffset - CHANGE_PAGE_SIZE)}>Previous</Button>
+              <Button variant="default" size="compact-sm" disabled={changeOffset + CHANGE_PAGE_SIZE >= changes.total}
+                onClick={() => setChangeOffset(changeOffset + CHANGE_PAGE_SIZE)}>Next</Button>
+            </div>
+          </div>
         )}
+      </Drawer>
+
+      <Drawer opened={snapshotsOpen} onClose={() => setSnapshotsOpen(false)} title="Check history"
+        position="right" size={720} closeButtonProps={{ 'aria-label': 'Close check history' }}>
+        <h2 className="changes-drawer-heading">{customer.display_name}</h2>
+        {snapshotsQuery.isPending && <div className="notice" role="status"><Loader size="sm" /> Loading check history…</div>}
+        {snapshots && !snapshots.length && <p className="changes-empty">No status checks recorded in this installation.</p>}
         {snapshots?.map((snapshot) => (
           <article className="snapshot-entry" key={snapshot.id}>
             <div className="change-heading">
-              <strong>Snapshot {snapshot.id}</strong>
+              <strong>Check #{snapshot.id}</strong>
               <time dateTime={snapshot.received_at}>{utcFormat.format(new Date(snapshot.received_at))} UTC</time>
             </div>
             <pre>{JSON.stringify(snapshot.payload, null, 2)}</pre>
           </article>
         ))}
+      </Drawer>
+
+      <Drawer opened={closeOpen} onClose={() => setCloseOpen(false)} title="Close active generation"
+        position="right" size={460}>
+        <form onSubmit={closeGeneration}>
+          <p className="changes-note">Closing a generation retains its check and observed change history. The next eligible live publication can open its successor.</p>
+          <TextInput label="Reason" name="reason" required value={closeReason}
+            onChange={(event) => setCloseReason(event.currentTarget.value)} />
+          {closeError && <Alert color="red" title="Unable to close generation" role="alert" mt="md">{closeError}</Alert>}
+          <Button type="submit" color="red" mt="md" loading={closing} disabled={!closeReason.trim()}>
+            Close generation
+          </Button>
+        </form>
       </Drawer>
     </main>
   );

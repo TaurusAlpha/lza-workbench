@@ -19,19 +19,26 @@ function age(seconds: number | null) {
   return `${Math.floor(seconds / 86400)} d ago`;
 }
 
-export function Observation({ observation, value }: {
-  observation: CurrentView[keyof CurrentView]; value: string | null | undefined;
+export function Observation({ observation, value, monospace }: {
+  observation: CurrentView[keyof CurrentView]; value: string | null | undefined; monospace?: boolean;
 }) {
+  const valueClass = [
+    'status-field-value',
+    monospace ? 'identifier' : '',
+    observation.stale ? 'stale-value' : '',
+  ].filter(Boolean).join(' ');
   return (
     <div className="observation">
-      <span className={observation.stale ? 'stale-value' : undefined}>{value ?? '—'}</span>
+      <span className={valueClass}>{value ?? '—'}</span>
       {observation.stale ? (
         <div className="stale-note">
           <span>Stale · {age(observation.age_seconds)}</span>
           {observation.latest_outcome && <span>{observation.latest_outcome}</span>}
         </div>
-      ) : observation.latest_outcome && observation.latest_outcome !== 'OBSERVED' && (
+      ) : observation.latest_outcome && observation.latest_outcome !== 'OBSERVED' ? (
         <span className="secondary">{observation.latest_outcome}</span>
+      ) : observation.latest_outcome === 'OBSERVED' && observation.age_seconds !== null && (
+        <span className="secondary">Observed {age(observation.age_seconds)}</span>
       )}
     </div>
   );
@@ -74,8 +81,13 @@ export function RecentChangeCount({ customerId, recent, loading }: {
   const description = recent
     ? `${recent.truncated ? 'At least ' : ''}${count} observed changes in the last 7 days`
     : loading ? 'Loading recent change count' : 'Recent change count unavailable';
+  const className = warning
+    ? 'changes-count changes-warning'
+    : recent && count > 0
+      ? 'changes-count changes-active'
+      : 'changes-count';
   return (
-    <div className={warning ? 'changes-count changes-warning' : 'changes-count'} title={description}>
+    <div className={className} title={description}>
       <span aria-hidden="true">{recent ? (recent.truncated ? `${count}+` : count || '—') : (loading ? '…' : 'N/A')}</span>
       <VisuallyHidden>{description}</VisuallyHidden>
       {warning && <span className="changes-warning-label">Warning</span>}

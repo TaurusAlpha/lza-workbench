@@ -35,26 +35,38 @@ export function CustomerWorkers({ customerId, onUnauthorized }: Props & { custom
   const ready = workers.filter((worker) => worker.state === 'registered'
     && worker.ready_customer_ids.includes(customerId));
   return (
-    <section className="table-panel" aria-label="Connected workers">
-      <Stack gap="xs" p="sm">
-        <Text fw={600}>Connected workers</Text>
-        {query.isError ? <Text>Worker availability could not be loaded.</Text> : query.isPending ? (
-          <Text>Loading workers…</Text>
-        ) : (
-          <>
-            {!workers.length ? <Text>No workers connected.</Text> : workers.map((worker) => (
-              <Group key={worker.id} gap="xs">
-                <Text>{worker.display_name}</Text>
-                <Badge variant="light">{availability(worker)}</Badge>
-                <Text size="sm">{worker.ready_customer_ids.includes(customerId)
-                  ? 'Local binding reported' : 'No eligible binding reported'}</Text>
-              </Group>
-            ))}
-            {ready.length === 0 ? <Text size="sm">No eligible local binding reported. Publication requests can still queue.</Text>
-              : !ready.some((worker) => worker.online) && <Text size="sm">Workers with eligible bindings are offline. Publication requests can still queue.</Text>}
-          </>
-        )}
-      </Stack>
+    <section className="workers-strip" aria-label="Connected workers">
+      <span className="secondary">Workers</span>
+      {query.isError ? (
+        <span>Worker availability could not be loaded.</span>
+      ) : query.isPending ? (
+        <span className="secondary">Checking workers…</span>
+      ) : !workers.length ? (
+        <Badge variant="light" color="gray" size="xs">No workers connected</Badge>
+      ) : (
+        <>
+          {workers.map((worker) => {
+            const hasBinding = worker.ready_customer_ids.includes(customerId);
+            const color = worker.state === 'revoked' ? 'red'
+              : worker.state === 'pending' ? 'yellow'
+                : worker.online && hasBinding ? 'teal' : 'gray';
+            return (
+              <span className="worker-pill" key={worker.id}>
+                <span>{worker.display_name}</span>
+                <Badge size="xs" variant="light" color={color}>{availability(worker)}</Badge>
+                <span className="secondary">
+                  {hasBinding ? 'Local binding reported' : 'No eligible binding reported'}
+                </span>
+              </span>
+            );
+          })}
+          {ready.length === 0 ? (
+            <span className="secondary">No eligible local binding reported. Publication requests can still queue.</span>
+          ) : !ready.some((worker) => worker.online) && (
+            <span className="secondary">Workers with eligible bindings are offline. Publication requests can still queue.</span>
+          )}
+        </>
+      )}
     </section>
   );
 }

@@ -208,7 +208,9 @@ function CustomerWorkspace({ route, collapsed, onExpandSidebar, onUnauthorized }
                       aria-current={customer.id === customerId ? 'page' : undefined}>
                       <span className="customer-identity">
                         <strong>{customer.display_name}</strong>
-                        <span className="identifier">{customer.id}</span>
+                        {customer.id.toLowerCase() !== customer.display_name.trim().toLowerCase() && (
+                          <span className="identifier">{customer.id}</span>
+                        )}
                         <span className="secondary">{customer.expected_home_region}</span>
                       </span>
                       <RecentChangeCount customerId={customer.id} recent={counts} loading={recent.isPending} />
@@ -398,7 +400,9 @@ export function Registry() {
       {checking ? <Loader aria-label="Checking session" /> : session ? (
         <QueryClientProvider client={session.client}>
           {route.page === 'workers' ? (
-            <Workers onUnauthorized={onUnauthorized} />
+            <div className="workspace-detail">
+              <Workers onUnauthorized={onUnauthorized} />
+            </div>
           ) : (
             <CustomerWorkspace route={route} collapsed={sidebarCollapsed}
               onExpandSidebar={() => setSidebarCollapsed(false)} onUnauthorized={onUnauthorized} />
